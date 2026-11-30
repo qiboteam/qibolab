@@ -12,7 +12,7 @@ from typing import Literal, cast
 import numpy as np
 import numpy.typing as npt
 import qibosoq.components.base as rfsoc
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from qibo.config import log
 from qibosoq import client
 from scipy.constants import micro, nano
@@ -31,7 +31,7 @@ from qibolab._core.pulses.pulse import PulseId
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import ParallelSweepers, Parameter
 
-from .convert import convert, convert_units_sweeper
+from .convert import convert
 
 __all__ = ["RFSoC", "RFSoCConfig"]
 
@@ -50,10 +50,17 @@ class BoardSettings(BaseModel):
 class RFSoCConfig(Config):
     """Qibolab configuration for a coordinated group of RFSoC boards.
 
-    The position of each entry in ``boards`` is its board index. In a
-    multi-board configuration, board 0 is the master and every other board is
-    a slave. Only boards present in the sequence are submitted. A single active
-    board uses master mode, regardless of its configured board index.
+    The position of each entry in ``boards`` is its board index. ``chain``
+    lists the board indices in physical PMOD daisy-chain order: ``chain[0]`` is
+    the master and board ``chain[k]`` receives the calibration pulse of board
+    ``chain[k - 1]``. It defaults to the list order ``[0, ..., n - 1]``.
+
+    ``chain[0]`` is the calibration master. Only boards present in the
+    sequence are submitted, and any subset of boards may execute: idle boards
+    between them only take part in calibration (the chain segment from
+    ``chain[0]`` to the last active board is calibrated if needed). The first
+    active board in chain order starts in master mode, the others as slaves; a
+    single active board uses master mode, regardless of its board index.
     """
 
     kind: Literal["qibosoq"] = "qibosoq"
@@ -61,6 +68,29 @@ class RFSoCConfig(Config):
     ro_time_of_flight: int = 200
     soft_avgs: int = 1
     max_retries: int | None = Field(default=None, ge=1)
+    timeout: float | None = Field(default=None, gt=0)
+    """Server timeout in seconds for each execution, ``None`` for automatic."""
+    chain: list[int] | None = None
+    """Board indices in PMOD daisy-chain order, master first."""
+
+    @field_validator("chain")
+    @classmethod
+    def _validate_chain(cls, chain, info):
+        """Check that the chain is a permutation of the board indices."""
+        boards = info.data.get("boards")
+        if chain is not None and boards is not None:
+            if sorted(chain) != list(range(len(boards))):
+                raise ValueError(
+                    f"chain must be a permutation of range({len(boards)}), got {chain}."
+                )
+        return chain
+
+    @property
+    def effective_chain(self) -> list[int]:
+        """Chain in use: ``chain`` if set, otherwise the board list order."""
+        if self.chain is None:
+            return list(range(len(self.boards)))
+        return list(self.chain)
 
 
 class RFSoC(Controller):
@@ -98,6 +128,7 @@ class RFSoC(Controller):
 
         for seq in sequences:
             _validate_input_command(seq, options, sweepers)
+            _validate_no_flux_pulses(seq, self.channels)
             board_settings = self._board_settings(configs)
             _validate_board_channels(self.channels, len(board_settings.boards))
 
@@ -110,6 +141,17 @@ class RFSoC(Controller):
                 if len(board_settings.boards) == 1
                 else 0
             )
+
+            # The active boards depend only on the channels of the sequence,
+            # not on the sweep updates: calibrate once per sequence.
+            active_boards, segment = _active_segment(seq, board_settings)
+            if len(active_boards) > 1:
+                # The PMOD calibration pulse travels along the whole physical
+                # segment, master (chain[0]) included, even through idle boards.
+                client.ensure_chain_calibrated(
+                    [board_settings.boards[board].host for board in segment],
+                    [board_settings.boards[board].port for board in segment],
+                )
             res = self._sweep(configs, seq, sweepers, len(sweepers) - fw, options, {})
             results |= _reshape_sweep_results(res, sweepers, options, fw)
 
@@ -189,7 +231,9 @@ class RFSoC(Controller):
                 for ch, acq in sequence.acquisitions
                 if _channel_board(ch, board_count) == board
             ]
-            acq_chs = np.unique([ch for ch, _ in board_acquisitions])
+            # The server returns one entry per ADC, in ascending ADC number.
+            first_seen = list(dict.fromkeys(ch for ch, _ in board_acquisitions))
+            acq_chs = sorted(first_seen, key=lambda ch: int(self.channels[ch].path))
 
             if len(toti) != len(acq_chs) or len(totq) != len(acq_chs):
                 raise RuntimeError(
@@ -258,24 +302,21 @@ class RFSoC(Controller):
         opcode: rfsoc.OperationCode,
         options: ExecutionParameters,
     ) -> list[tuple[list, list]]:
-        """Execute active boards, retaining configured indices in the results."""
+        """Execute active boards, retaining configured indices in the results.
+
+        The chain must already be calibrated (``play`` does it once per
+        sequence). If calibration is lost mid-sweep, it is redone once and the
+        execution retried.
+        """
         settings = self._board_settings(configs)
         board_count = len(settings.boards)
 
-        converted_sweepers = [
-            [convert_units_sweeper(s, self.channels, configs) for s in parsweep]
-            for parsweep in sweepers
-        ]
-        if len(sweepers) > 0:
-            if opcode == rfsoc.OperationCode.EXECUTE_PULSE_SEQUENCE_RAW:
-                raise RuntimeError("Sweep not permitted in RAW mode.")
-            opcode = rfsoc.OperationCode.EXECUTE_SWEEPS
-
-        if board_count > 1 and converted_sweepers:
-            raise RuntimeError(
-                "Internal error: hardware sweepers must be converted to software "
-                "sweepers before a multi-board execution."
+        if sweepers:
+            raise NotImplementedError(
+                "hardware sweepers are not supported by the tProc v2 qibosoq "
+                "server yet; sweeps run in software"
             )
+        _validate_no_flux_pulses(sequence, self.channels)
 
         board_sequences = [
             PulseSequence(
@@ -287,18 +328,12 @@ class RFSoC(Controller):
             )
             for board in range(board_count)
         ]
-        active_boards = [
-            board
-            for board, local_sequence in enumerate(board_sequences)
-            if local_sequence
-        ]
+        # Active boards in physical chain order. Any subset may execute: idle
+        # boards between them only take part in the calibration.
+        active_boards, segment = _active_segment(sequence, settings)
         if not active_boards:
             return [([], []) for _ in range(board_count)]
-        if len(active_boards) > 1 and 0 not in active_boards:
-            raise ValueError(
-                "Multi-board execution requires configured master board 0 in "
-                "the sequence. Physical PMOD roles cannot be reassigned."
-            )
+        first_active = active_boards[0]
 
         board_channel_maps = [
             {
@@ -316,7 +351,7 @@ class RFSoC(Controller):
                 if len(active_boards) == 1
                 else (
                     rfsoc.StartMode.START_MASTER
-                    if board == 0
+                    if board == first_active
                     else rfsoc.StartMode.START_SLAVE
                 )
             )
@@ -327,6 +362,11 @@ class RFSoC(Controller):
                 start=start,
             )
             _update_cfg(cfg, options)
+            cfg.timeout = (
+                settings.timeout
+                if settings.timeout is not None
+                else _automatic_timeout(cfg, board_sequences[board].duration)
+            )
             board_cfgs.append(cfg)
 
         commands = {}
@@ -360,31 +400,47 @@ class RFSoC(Controller):
                     configs,
                 ),
                 "qubits": qubits,
-                "sweepers": [
-                    convert(parsweep, board_sequence, board_channels)
-                    for parsweep in converted_sweepers
-                ],
+                "sweepers": [],
             }
             hosts[board] = connection.host
             ports[board] = connection.port
 
         try:
-            # execute_multiple staggers submissions. Arm all slaves first and
-            # submit the master last so that its trigger cannot precede them.
-            execution_order = (
-                [board for board in active_boards if board != 0] + [0]
-                if len(active_boards) > 1
-                else active_boards
-            )
-            ordered_results = client.execute_multiple(
-                [commands[board] for board in execution_order],
-                [hosts[board] for board in execution_order],
-                [ports[board] for board in execution_order],
-                max_retries=settings.max_retries,
-                delays_ns=[
-                    settings.boards[board].delay_ns for board in execution_order
-                ],
-            )
+            # Submission order is irrelevant: qibosoq schedules on SYSREF
+            # epochs. Only active boards are submitted, in chain order, so the
+            # chain given to the client is the identity.
+            execution_order = active_boards
+
+            def run():
+                return client.execute_multiple(
+                    [commands[board] for board in execution_order],
+                    [hosts[board] for board in execution_order],
+                    [ports[board] for board in execution_order],
+                    max_retries=settings.max_retries,
+                    delays_ns=[
+                        settings.boards[board].delay_ns for board in execution_order
+                    ],
+                    chain=list(range(len(execution_order))),
+                    # The whole physical segment is calibrated by the caller;
+                    # auto-calibrating a non-adjacent subset would fail
+                    # physically.
+                    auto_calibrate=False,
+                )
+
+            try:
+                ordered_results = run()
+            except RuntimeError as exc:
+                if len(active_boards) < 2 or "not epoch-calibrated" not in str(exc):
+                    raise
+                log.warning(
+                    "Boards lost epoch calibration during execution; "
+                    "recalibrating the chain and retrying once."
+                )
+                client.ensure_chain_calibrated(
+                    [settings.boards[board].host for board in segment],
+                    [settings.boards[board].port for board in segment],
+                )
+                ordered_results = run()
             if len(ordered_results) != len(execution_order):
                 raise RuntimeError(
                     "Unexpected board-result count: expected "
@@ -445,6 +501,32 @@ def _validate_board_channels(
         _channel_board(channel, board_count)
 
 
+def _active_segment(
+    sequence: PulseSequence, settings: RFSoCConfig
+) -> tuple[list[int], list[int]]:
+    """Active boards (in chain order) and the physical segment spanning them."""
+    board_count = len(settings.boards)
+    chain = settings.effective_chain
+    used = {_channel_board(ch, board_count) for ch, _ in sequence}
+    active_boards = sorted(used, key=chain.index)
+    if not active_boards:
+        return [], []
+    return active_boards, chain[: chain.index(active_boards[-1]) + 1]
+
+
+def _validate_no_flux_pulses(
+    sequence: PulseSequence, channels: dict[ChannelId, Channel]
+) -> None:
+    """Reject flux pulses, not yet supported by the tProc v2 server."""
+    if any(
+        isinstance(element, Pulse) and isinstance(channels.get(ch), DcChannel)
+        for ch, element in sequence
+    ):
+        raise NotImplementedError(
+            "flux pulses are not supported by the tProc v2 qibosoq server yet"
+        )
+
+
 def _validate_input_command(
     sequence: PulseSequence,
     options: ExecutionParameters,
@@ -472,6 +554,17 @@ def _update_cfg(cfg, options: ExecutionParameters):
         cfg.reps = options.nshots
     if options.relaxation_time is not None:
         cfg.relaxation_time = options.relaxation_time * NS_TO_US
+
+
+def _automatic_timeout(cfg: rfsoc.Config, duration_ns: float) -> float:
+    """Server timeout (s) scaled on the expected execution time.
+
+    Raw non-synchronized runs split ``reps`` in as many rounds of one shot,
+    which gives the same total as ``reps`` shots in each software average.
+    """
+    shot_us = duration_ns * NS_TO_US + cfg.relaxation_time
+    estimate = cfg.reps * shot_us * cfg.soft_avgs * micro
+    return max(10.0, 3 * estimate + 5)
 
 
 def _firmware_loops(
@@ -592,6 +685,11 @@ def _reshape_sweep_results(
     if execution_parameters.acquisition_type is AcquisitionType.RAW:
         return results
 
+    if firmware_loops != 0:
+        raise NotImplementedError("firmware loops are not supported by tProc v2")
+
+    # Data is appended per sweep point (C order), each point carrying its
+    # shots: (*sweeps, nshots[, 2]). Qibolab expects (nshots, *sweeps[, 2]).
     shape = [len(sweeper[0].values) for sweeper in sweepers]  # pyright: ignore
 
     is_not_cyclic = execution_parameters.averaging_mode is not AveragingMode.CYCLIC
@@ -602,8 +700,8 @@ def _reshape_sweep_results(
 
     if not is_discrim:
         shape.append(2)  # I/Q last axis
-    elif is_not_cyclic and firmware_loops != 0:
-        shape = [shape[-1]] + shape[:-1]
+
+    shots_axis = len(sweepers) if is_not_cyclic else None
 
     reshaped = {}
     for key, value in results.items():
@@ -612,13 +710,7 @@ def _reshape_sweep_results(
         )
 
         reshaped[key] = value.reshape(shape)
-        if is_not_cyclic:
-            if is_discrim and firmware_loops == 0:
-                reshaped[key] = np.moveaxis(reshaped[key], 0, -1)
-            elif is_discrim and firmware_loops == 1:
-                reshaped[key] = np.moveaxis(reshaped[key], 0, -1)
-                reshaped[key] = value.reshape([shape[0], shape[2], shape[1]])
-            else:
-                reshaped[key] = np.moveaxis(reshaped[key], 0, -2)
+        if shots_axis is not None:
+            reshaped[key] = np.moveaxis(reshaped[key], shots_axis, 0)
 
     return reshaped
