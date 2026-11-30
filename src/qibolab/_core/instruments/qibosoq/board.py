@@ -66,6 +66,12 @@ class RFSoCConfig(Config):
     kind: Literal["qibosoq"] = "qibosoq"
     boards: list[BoardSettings] = Field(min_length=1)
     ro_time_of_flight: int = 200
+    """Delay in ns from the start of the readout probe pulse to the start of the acquisition.
+
+    As every time in qibolab it is given in ns. The qibosoq tProc v2 server takes this
+    delay in us, so the driver converts it (``ns * 1e-3``) before submitting the
+    program, see :meth:`RFSoC._execute`.
+    """
     soft_avgs: int = 1
     max_retries: int | None = Field(default=None, ge=1)
     timeout: float | None = Field(default=None, gt=0)
@@ -357,7 +363,9 @@ class RFSoC(Controller):
             )
             cfg = replace(
                 self.cfg,
-                ro_time_of_flight=settings.ro_time_of_flight,
+                # ns in RFSoCConfig, us for the qibosoq server (a value in ns would
+                # open the acquisition window 1000 times too late)
+                ro_time_of_flight=settings.ro_time_of_flight * NS_TO_US,
                 soft_avgs=settings.soft_avgs,
                 start=start,
             )
