@@ -53,7 +53,8 @@ class DcConfig(Config):
 
     It compensates lines that reach the qubit at different times, so only differences
     between latencies matter. Negative values advance the channel, by postponing all the
-    other channels of the sequence instead.
+    other channels of the sequence instead. They are applied with the delay resolution
+    of the instrument.
     """
 
     @property
