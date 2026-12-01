@@ -30,3 +30,10 @@ def test_long_leading_wait_is_kept():
     [sync] = [i for i in instructions if isinstance(i, WaitSync)]
     assert sync.duration == 4
     assert isinstance(instructions[instructions.index(sync) + 1], Wait)
+
+
+def test_delay_is_rounded():
+    instructions = _instructions([("ch1", Delay(duration=6.6)), ("ch1", PULSE)])
+    [sync] = [i for i in instructions if isinstance(i, WaitSync)]
+    wait = instructions[instructions.index(sync) + 1]
+    assert isinstance(wait, Wait) and wait.duration == 7

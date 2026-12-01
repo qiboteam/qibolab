@@ -188,7 +188,7 @@ def _process_delay(pulse: Delay, params: set[Param]):
     if len(params) == 0:
         return [
             Line(
-                instruction=Wait(duration=int(pulse.duration)),
+                instruction=Wait(duration=round(pulse.duration)),
                 comment=f"id: 0x{pulse.id.hex[:5]}",
             )
         ]
