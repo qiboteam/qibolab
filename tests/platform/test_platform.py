@@ -172,3 +172,29 @@ def test_dump_platform(tmp_path):
     ).settings
 
     assert settings == platform.settings
+
+
+@pytest.mark.parametrize(
+    "latency, flux, drive",
+    [
+        (3, [3, 10, 5], [10]),
+        # a negative latency postpones the other channels instead
+        (-3, [10, 5], [3, 10]),
+    ],
+)
+def test_flux_latency(platform: Platform, monkeypatch, latency, flux, drive):
+    qubit = platform.qubits[0]
+    sequence = PulseSequence([(qubit.drive, Delay(duration=10))])
+    sequence.align([qubit.drive, qubit.flux])
+    sequence.append((qubit.flux, Delay(duration=5)))
+
+    executed = []
+    monkeypatch.setattr(
+        platform, "_execute", lambda sequences, *args: executed.extend(sequences) or {}
+    )
+    platform.execute([sequence], updates=[{qubit.flux: {"latency": latency}}])
+
+    # the latency is prepended after the align is resolved, so it is not absorbed
+    [postponed] = executed
+    assert [p.duration for p in postponed.channel(qubit.flux)] == flux
+    assert [p.duration for p in postponed.channel(qubit.drive)] == drive

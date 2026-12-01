@@ -48,6 +48,13 @@ class DcConfig(Config):
     """DC offset/bias of the channel."""
     filters: list[Filter] = Field(default_factory=list)
     """List of filters."""
+    latency: float = 0.0
+    """Time [ns] by which everything played on the channel is postponed.
+
+    It compensates lines that reach the qubit at different times, so only differences
+    between latencies matter. Negative values advance the channel, by postponing all the
+    other channels of the sequence instead.
+    """
 
     @property
     def feedback(self) -> list[float]:
