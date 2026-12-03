@@ -18,6 +18,7 @@ from qibolab._core.components.channels import (
 from qibolab._core.components.configs import Config, OscillatorConfig
 from qibolab._core.identifier import ChannelId
 from qibolab._core.pulses.envelope import (
+    Custom,
     Drag,
     Envelope,
     Exponential,
@@ -59,6 +60,9 @@ def replace_pulse_shape(
             weight=envelope.g,
         )
 
+    if isinstance(envelope, Custom):
+        # already sampled, qibosoq resamples it to the DAC rate
+        samples = len(envelope.i_)
     return rfsoc_pulses.Arbitrary(
         **asdict(rfsoc_pulse),
         i_values=envelope.i(samples).tolist(),
@@ -136,6 +140,12 @@ def order_pulse_sequence(
                 for c in channel_time:
                     channel_time[c] = stop
                 delays_before_pulse.append(pulse.id)
+
+            elif isinstance(pulse, VirtualZ):
+                # kept for its phase, but not sent to qibosoq: the delays before it
+                # belong to the next played pulse
+                start = stop = channel_time[ch]
+                result.append((ch, pulse, start, stop, idx))
 
             else:
                 start = channel_time[ch]
@@ -224,13 +234,18 @@ def _(
     ordered_sequence, _ = order_pulse_sequence(sequence)
 
     ch_vz_phases = {}
+    # start of a dropped VirtualZ, relative to the previous element
+    skipped = 0.0
 
     for ch, pulse, rst in ordered_sequence:
         if ch not in ch_vz_phases:
             ch_vz_phases[ch] = 0.0
+        rst += skipped
         if isinstance(pulse, VirtualZ):
             ch_vz_phases[ch] += pulse.phase
+            skipped = rst
             continue
+        skipped = 0.0
 
         pulse = convert(
             pulse,
@@ -279,8 +294,10 @@ def _(
         probe_id = ch.probe
         assert probe_id is not None
         adc = int(ch.path)
-        dac = int(channels[probe_id].path)  # the probe is played on its own DAC, not on the ADC index
+        # the probe is played on its own DAC, not on the ADC index
+        dac = int(channels[probe_id].path)
         ptype = "readout"
+        lo_frequency = get_lo_frequency(channels[probe_id], configs)
         freq = (configs[probe_id].frequency - lo_frequency) / mega
         amp = pulse.probe.amplitude
         rel_ph = pulse.probe.relative_phase + ch_vz_phase
@@ -339,7 +356,15 @@ def _(
     """
 
     ordered_sequence, delay_equivalence = order_pulse_sequence(sequence)
+    # as sent to qibosoq, without the VirtualZ
+    ordered_sequence = [
+        (ch, pulse, rst)
+        for ch, pulse, rst in ordered_sequence
+        if not isinstance(pulse, VirtualZ)
+    ]
     pulse_sequence = [pulse for _, pulse, _ in ordered_sequence]
+    # a sweeper can act on several sequences, only this one is converted
+    pulse_ids = {pulse.id for pulse in pulse_sequence}
 
     parameters = []
     starts = []
@@ -363,7 +388,7 @@ def _(
                 starts.append(start)
                 stops.append(stop)
 
-            if max(np.abs(starts)) > 1 or max(np.abs(stops)) > 1:
+            if max(np.abs(starts), default=0) > 1 or max(np.abs(stops), default=0) > 1:
                 raise ValueError(
                     "Sweeper amplitude is set to reach values higher than 1"
                 )
@@ -371,8 +396,10 @@ def _(
         elif sweeper.parameter is Parameter.frequency:
             assert sweeper.channels is not None
             for ch_id in sweeper.channels:
+                pulse = next((p for ch, p, _ in ordered_sequence if ch == ch_id), None)
+                if pulse is None:
+                    continue
                 parameters.append(rfsoc.Parameter.FREQUENCY)
-                pulse = next(p for ch, p, _ in ordered_sequence if ch == ch_id)
                 # TODO what happens if more than one pulse are on the same channel?
                 indexes.append(get_index(pulse_sequence, pulse))
                 starts.append(start)
@@ -381,12 +408,14 @@ def _(
         elif sweeper.parameter is Parameter.amplitude:
             assert sweeper.pulses is not None
             for pulse in sweeper.pulses:
+                if pulse.id not in pulse_ids:
+                    continue
                 parameters.append(rfsoc.Parameter.AMPLITUDE)
                 indexes.append(get_index(pulse_sequence, pulse))
                 starts.append(start)
                 stops.append(stop)
 
-            if max(np.abs(starts)) > 1 or max(np.abs(stops)) > 1:
+            if max(np.abs(starts), default=0) > 1 or max(np.abs(stops), default=0) > 1:
                 raise ValueError(
                     "Sweeper amplitude is set to reach values higher than 1"
                 )
@@ -394,6 +423,8 @@ def _(
         elif sweeper.parameter in (Parameter.phase, Parameter.relative_phase):
             assert sweeper.pulses is not None
             for pulse in sweeper.pulses:
+                if pulse.id not in pulse_ids:
+                    continue
                 parameters.append(rfsoc.Parameter.RELATIVE_PHASE)
                 indexes.append(get_index(pulse_sequence, pulse))
                 starts.append(start)

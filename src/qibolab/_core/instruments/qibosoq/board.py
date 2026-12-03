@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 from dataclasses import asdict
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -12,7 +12,7 @@ from pydantic import Field, PrivateAttr
 from qibo.config import log
 from qibosoq import client
 from qibosoq.firmware import Firmware
-from scipy.constants import micro, nano
+from scipy.constants import giga, mega, micro, nano
 
 from qibolab._core.components.channels import AcquisitionChannel, Channel, DcChannel
 from qibolab._core.components.configs import AcquisitionConfig, Config, DcConfig
@@ -23,28 +23,50 @@ from qibolab._core.execution_parameters import (
 )
 from qibolab._core.identifier import ChannelId, Result
 from qibolab._core.instruments.abstract import Controller
-from qibolab._core.pulses import Pulse
+from qibolab._core.pulses import Pulse, Readout
 from qibolab._core.pulses.pulse import PulseId
 from qibolab._core.sequence import PulseSequence
-from qibolab._core.sweeper import ParallelSweepers, Parameter
+from qibolab._core.sweeper import ParallelSweepers, Parameter, Sweeper
 
 from .convert import convert, convert_units_sweeper
 
 __all__ = ["RFSoC"]
 
+ENVELOPE_SAMPLING_RATE = 10.0
+"""Rate (GSps) of the arbitrary envelopes sent to qibosoq, which resamples them."""
+DEFAULT_SAMPLING_RATE = 1.0
+"""Raw trace rate (GSps) used if the board firmware cannot be read."""
+
 
 class RFSoC(Controller):
     """Instrument controlling RFSoC FPGAs."""
 
-    _sampling_rate: float = 10e9
     cfg: rfsoc.Config = Field(default_factory=rfsoc.Config)
     """Configuration dictionary required for pulse execution."""
+    _soccfg: Any = PrivateAttr(default=None)
+    """Firmware configuration, read from the server at the first use.
+
+    It is empty if the server cannot report it.
+    """
     _weighted_adcs: set[int] | None = PrivateAttr(default=None)
-    """ADCs with a weighted buffer, read from the server at the first use."""
+    """ADCs with a weighted buffer, read from the firmware configuration."""
+    _sampling_rate: float | None = PrivateAttr(default=None)
+    """Raw trace rate (GSps), read from the firmware configuration."""
 
     @property
-    def sampling_rate(self):
-        """Sampling rate of RFSoC."""
+    def sampling_rate(self) -> float:
+        """Sampling rate of the raw traces, in GSps.
+
+        It is the output rate of the (decimated) readouts of the acquisition
+        channels, read from the board firmware at the first use.
+        """
+        if self._sampling_rate is None:
+            adcs = [
+                int(ch.path)
+                for ch in self.channels.values()
+                if isinstance(ch, AcquisitionChannel)
+            ]
+            self._sampling_rate = _raw_sampling_rate(self._firmware_config(), adcs)
         return self._sampling_rate
 
     def connect(self):
@@ -69,7 +91,7 @@ class RFSoC(Controller):
 
             fw = _firmware_loops(seq, sweepers, configs, self.channels)
             res = self._sweep(configs, seq, sweepers, len(sweepers) - fw, options, {})
-            results |= _reshape_sweep_results(res, sweepers, options, fw)
+            results |= _reshape_sweep_results(res, sweepers, options)
 
         return results
 
@@ -125,7 +147,7 @@ class RFSoC(Controller):
 
         self.cfg.average = (
             options.acquisition_type is not AcquisitionType.DISCRIMINATION
-            and options.averaging_mode is AveragingMode.CYCLIC
+            and options.averaging_mode.average
         )
         opcode = (
             rfsoc.OperationCode.EXECUTE_PULSE_SEQUENCE_RAW
@@ -152,8 +174,9 @@ class RFSoC(Controller):
                     assert angle is not None and threshold is not None
                     result = _classify_shots(np.array(i), np.array(q), angle, threshold)
 
-                    if options.averaging_mode is AveragingMode.CYCLIC:
-                        result = np.mean(result, axis=0)
+                    # shots are the last axis, after the firmware sweeps
+                    if options.averaging_mode.average:
+                        result = np.mean(result, axis=-1)
 
                 else:
                     result = np.stack([i, q], axis=-1)
@@ -194,7 +217,9 @@ class RFSoC(Controller):
         server_commands = {
             "operation_code": opcode,
             "cfg": asdict(self.cfg),
-            "sequence": convert(sequence, self.sampling_rate, self.channels, configs),
+            "sequence": convert(
+                sequence, ENVELOPE_SAMPLING_RATE, self.channels, configs
+            ),
             "qubits": [asdict(q) for q in qubits],
             "sweepers": [
                 convert(parsweep, sequence, self.channels).serialized
@@ -204,7 +229,7 @@ class RFSoC(Controller):
         host, port_ = self.address.split(":")
         port = int(port_)
 
-        weights = self._kernel_weights(sequence, configs, opcode, host, port)
+        weights = self._kernel_weights(sequence, configs, opcode)
         if weights:
             server_commands["weights"] = weights
 
@@ -233,8 +258,6 @@ class RFSoC(Controller):
         sequence: PulseSequence,
         configs: dict[str, Config],
         opcode: rfsoc.OperationCode,
-        host: str,
-        port: int,
     ) -> dict[int, dict[str, list[float]]]:
         """Integration kernels of the readouts, as qibosoq weights.
 
@@ -255,7 +278,7 @@ class RFSoC(Controller):
             return {}
 
         if self._weighted_adcs is None:
-            self._weighted_adcs = _query_weighted_adcs(host, port)
+            self._weighted_adcs = _weighted_adcs(self._firmware_config())
         weights = {}
         for adc, (ch, kernel) in kernels.items():
             if adc in self._weighted_adcs:
@@ -264,20 +287,47 @@ class RFSoC(Controller):
                 log.warning(f"Ignoring the kernel of {ch}: ADC {adc} is not weighted.")
         return weights
 
+    def _firmware_config(self) -> Any:
+        """Ask the qibosoq server the firmware configuration, once."""
+        if self._soccfg is None:
+            host, port = self.address.split(":")
+            try:
+                self._soccfg = client.get_firmware_config(host, int(port))
+            except RuntimeError as exc:
+                log.warning(f"Cannot read the board firmware: {exc}")
+                self._soccfg = {}
+        return self._soccfg
 
-def _query_weighted_adcs(host: str, port: int) -> set[int]:
-    """Ask the qibosoq server which readouts have a weighted buffer.
+
+def _weighted_adcs(soccfg: Any) -> set[int]:
+    """Readouts with a weighted buffer.
 
     Weighted buffers are used only with tProc v2 firmware.
     """
-    try:
-        firmware = Firmware.from_soccfg(client.get_firmware_config(host, port))
-    except RuntimeError as exc:
-        log.warning(f"Cannot read the board firmware, kernels are ignored: {exc}")
+    if not soccfg:
+        log.warning("Unknown board firmware, kernels are ignored.")
         return set()
+    firmware = Firmware.from_soccfg(soccfg)
     if firmware.tproc_version != 2:
         return set()
     return {adc for adc, ro in enumerate(firmware.readouts) if ro.has_weights}
+
+
+def _raw_sampling_rate(soccfg: Any, adcs: list[int]) -> float:
+    """Output rate (GSps) of the readouts, which is the raw trace rate."""
+    rates = (
+        list(dict.fromkeys(soccfg["readouts"][adc]["f_output"] for adc in adcs))
+        if soccfg
+        else []
+    )
+    if not rates:
+        log.warning(
+            f"Unknown raw trace rate, using {DEFAULT_SAMPLING_RATE} GSps as sampling rate."
+        )
+        return DEFAULT_SAMPLING_RATE
+    if len(rates) > 1:
+        log.warning(f"Readouts with different rates {rates} MHz, using the first.")
+    return rates[0] * mega / giga
 
 
 def _validate_input_command(
@@ -338,6 +388,10 @@ def _firmware_loops(
 
     n = 0
     for parsweep in reversed(sweepers):
+        # qibosoq loops need a swept parameter, the sweep may act only on other
+        # sequences of the same experiment
+        if not any(_sweeps_sequence(s, sequence) for s in parsweep):
+            return n
         if any(s.parameter is Parameter.duration_interpolated for s in parsweep):
             return n
         if any(s.parameter is Parameter.duration for s in parsweep):
@@ -386,10 +440,31 @@ def _firmware_loops(
     return n
 
 
+def _sweeps_sequence(sweeper: Sweeper, sequence: PulseSequence) -> bool:
+    """Check if the sweeper changes a pulse of the sequence, or a bias."""
+    if sweeper.pulses is not None:
+        ids = {pulse.id for _, pulse in sequence}
+        return any(pulse.id in ids for pulse in sweeper.pulses)
+    assert sweeper.channels is not None
+    if sweeper.parameter is Parameter.offset:
+        return True
+    return any(
+        ch in sweeper.channels and isinstance(pulse, (Pulse, Readout))
+        for ch, pulse in sequence
+    )
+
+
+def _update_pulse(pulse, update: dict):
+    """Apply a sweep update to a pulse, or to the probe of a readout."""
+    if isinstance(pulse, Readout) and len(update) > 0:
+        return pulse.model_copy(update={"probe": pulse.probe.model_copy(update=update)})
+    return pulse.model_copy(update=update)
+
+
 def _update_sequence(sequence: PulseSequence, updates: dict) -> PulseSequence:
     """Apply sweep updates to base sequence."""
     return PulseSequence(
-        [(ch, e.model_copy(update=updates.get(e.id, {}))) for ch, e in sequence]
+        [(ch, _update_pulse(e, updates.get(e.id, {}))) for ch, e in sequence]
     )
 
 
@@ -420,39 +495,23 @@ def _reshape_sweep_results(
     results: dict[PulseId, Result],
     sweepers: list[ParallelSweepers],
     execution_parameters: ExecutionParameters,
-    firmware_loops: int,
 ) -> dict[PulseId, Result]:
-    """Reshape result to correct Qibolab shape."""
+    """Reshape result to correct Qibolab shape.
+
+    The python loops are the outermost, then the qibosoq loops in the same
+    order, then the shots (if not averaged) and the I/Q values (if not
+    discriminated). Qibolab wants the shots first.
+    """
     if execution_parameters.acquisition_type is AcquisitionType.RAW:
         return results
 
-    shape = [len(sweeper[0].values) for sweeper in sweepers]  # pyright: ignore
+    shape = execution_parameters.results_shape(sweepers)
+    if execution_parameters.averaging_mode is not AveragingMode.SINGLESHOT:
+        return {key: np.reshape(value, shape) for key, value in results.items()}
 
-    is_not_cyclic = execution_parameters.averaging_mode is not AveragingMode.CYCLIC
-    is_discrim = execution_parameters.acquisition_type is AcquisitionType.DISCRIMINATION
-
-    if is_not_cyclic:
-        shape.append(getattr(execution_parameters, "nshots", 1))
-
-    if not is_discrim:
-        shape.append(2)  # I/Q last axis
-    elif is_not_cyclic and firmware_loops != 0:
-        shape = [shape[-1]] + shape[:-1]
-
-    reshaped = {}
-    for key, value in results.items():
-        assert value.size == np.prod(shape), (
-            f"Size mismatch: value.size={value.size}, expected {np.prod(shape)}, shape={shape}"
-        )
-
-        reshaped[key] = value.reshape(shape)
-        if is_not_cyclic:
-            if is_discrim and firmware_loops == 0:
-                reshaped[key] = np.moveaxis(reshaped[key], 0, -1)
-            elif is_discrim and firmware_loops == 1:
-                reshaped[key] = np.moveaxis(reshaped[key], 0, -1)
-                reshaped[key] = value.reshape([shape[0], shape[2], shape[1]])
-            else:
-                reshaped[key] = np.moveaxis(reshaped[key], 0, -2)
-
-    return reshaped
+    nsweeps = len(sweepers)
+    acquired = shape[1 : nsweeps + 1] + shape[:1] + shape[nsweeps + 1 :]
+    return {
+        key: np.moveaxis(np.reshape(value, acquired), nsweeps, 0)
+        for key, value in results.items()
+    }
