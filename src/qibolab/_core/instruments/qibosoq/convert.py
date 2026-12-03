@@ -86,29 +86,19 @@ def convert_units_sweeper(
 ) -> Sweeper:
     """Convert units for `qibosoq.abstract.Sweeper` considering also LOs."""
 
-    start, stop, step = sweeper.irange
-    new_start, new_stop, new_step = sweeper.irange
+    values = np.asarray(sweeper.values, dtype=float)
     if sweeper.parameter is Parameter.frequency:
         assert sweeper.channels is not None
         lo_frequency = get_lo_frequency(channels[sweeper.channels[0]], configs)
-
-        new_start = (start - lo_frequency) / mega
-        new_stop = (stop - lo_frequency) / mega
-        new_step = step / mega
+        values = (values - lo_frequency) / mega
 
     elif sweeper.parameter in (Parameter.phase, Parameter.relative_phase):
-        new_start = np.degrees(start)
-        new_stop = np.degrees(stop)
-        new_step = np.degrees(step)
+        values = np.degrees(values)
 
-    elif sweeper.parameter is Parameter.duration:
-        new_start = start / micro * nano
-        new_stop = stop / micro * nano
-        new_step = step / micro * nano
-
+    # durations are kept in ns, delay sweeps are converted with the sequence timing
     return Sweeper(
         parameter=sweeper.parameter,
-        range=(new_start, new_stop, new_step),
+        values=values,
         pulses=sweeper.pulses,
         channels=sweeper.channels,
     )
@@ -173,6 +163,75 @@ def order_pulse_sequence(
     return rt_result, delay_equivalence
 
 
+def sent_sequence(
+    sequence: PulseSequence,
+) -> list[tuple[ChannelId, PulseLike, float, float]]:
+    """Elements sent to qibosoq, with their relative start (ns) and virtual phase.
+
+    VirtualZ are not sent: their phase is added to the following pulses of the
+    channel, and their relative start is carried to the next element.
+    """
+    elements = []
+    ch_vz_phases: dict[ChannelId, float] = {}
+    # start of a dropped VirtualZ, relative to the previous element
+    skipped = 0.0
+    for ch, pulse, rst in order_pulse_sequence(sequence)[0]:
+        ch_vz_phases.setdefault(ch, 0.0)
+        rst += skipped
+        if isinstance(pulse, VirtualZ):
+            ch_vz_phases[ch] += pulse.phase
+            skipped = rst
+            continue
+        skipped = 0.0
+        elements.append((ch, pulse, rst, ch_vz_phases[ch]))
+    return elements
+
+
+def delay_sweep_starts(
+    parsweep: list[Sweeper], sequence: PulseSequence
+) -> dict[int, tuple[float, float]] | None:
+    """Relative starts (ns) of the sent elements moved by a sweep of delays.
+
+    qibosoq sweeps the relative start of an element linearly, so the sweep is
+    convertible only if, at every point, the order of the elements is unchanged
+    and the relative starts are the linear interpolation of the first and last
+    point. Returns the first and last relative start of each moved element (by
+    index in the sent sequence), or None if the sweep is not convertible.
+    """
+    delays = [s for s in parsweep if s.parameter is Parameter.duration]
+    if not delays or any(
+        s.pulses is None or not all(isinstance(p, Delay) for p in s.pulses)
+        for s in delays
+    ):
+        return None
+
+    def timing(values):
+        durations = {p.id: v for s, v in zip(delays, values) for p in s.pulses}
+        swept = PulseSequence(
+            (ch, p.model_copy(update={"duration": durations[p.id]}))
+            if p.id in durations
+            else (ch, p)
+            for ch, p in sequence
+        )
+        elements = sent_sequence(swept)
+        return [p.id for _, p, _, _ in elements], np.array([e[2] for e in elements])
+
+    points = list(zip(*(s.values for s in delays)))
+    ids, first = timing(points[0])
+    last_ids, last = timing(points[-1])
+    if ids != last_ids:
+        return None
+    for i, values in enumerate(points[1:-1], start=1):
+        point_ids, starts = timing(values)
+        expected = first + (last - first) * i / (len(points) - 1)
+        if point_ids != ids or not np.allclose(starts, expected):
+            return None
+    moved = np.flatnonzero(~np.isclose(first, last))
+    if len(moved) == 0:
+        return None
+    return {int(idx): (float(first[idx]), float(last[idx])) for idx in moved}
+
+
 def simplify_delays(
     timed_sequence: list[tuple[ChannelId, PulseLike, float]],
 ) -> tuple[list[tuple[ChannelId, PulseLike, float]], dict[PulseId, list[PulseId]]]:
@@ -231,22 +290,7 @@ def _(
     """Convert PulseSequence to list of rfosc pulses with relative time."""
 
     list_sequence = []
-    ordered_sequence, _ = order_pulse_sequence(sequence)
-
-    ch_vz_phases = {}
-    # start of a dropped VirtualZ, relative to the previous element
-    skipped = 0.0
-
-    for ch, pulse, rst in ordered_sequence:
-        if ch not in ch_vz_phases:
-            ch_vz_phases[ch] = 0.0
-        rst += skipped
-        if isinstance(pulse, VirtualZ):
-            ch_vz_phases[ch] += pulse.phase
-            skipped = rst
-            continue
-        skipped = 0.0
-
+    for ch, pulse, rst, vz_phase in sent_sequence(sequence):
         pulse = convert(
             pulse,
             rst * nano / micro,
@@ -254,7 +298,7 @@ def _(
             channels,
             sampling_rate,
             configs,
-            ch_vz_phases[ch],
+            vz_phase,
         )
         pulse_dict = asdict(pulse)
         list_sequence.append(pulse_dict)
@@ -352,17 +396,12 @@ def _(
 
     Note that any unit conversion is not done in this function (to avoid
     to do it multiple times). Conversion will be done in
-    `convert_units_sweeper`.
+    `convert_units_sweeper`, except for delays: their swept values are the
+    relative starts of the moved elements, computed here from the sequence.
     """
 
-    ordered_sequence, delay_equivalence = order_pulse_sequence(sequence)
-    # as sent to qibosoq, without the VirtualZ
-    ordered_sequence = [
-        (ch, pulse, rst)
-        for ch, pulse, rst in ordered_sequence
-        if not isinstance(pulse, VirtualZ)
-    ]
-    pulse_sequence = [pulse for _, pulse, _ in ordered_sequence]
+    ordered_sequence = [(ch, pulse) for ch, pulse, _, _ in sent_sequence(sequence)]
+    pulse_sequence = [pulse for _, pulse in ordered_sequence]
     # a sweeper can act on several sequences, only this one is converted
     pulse_ids = {pulse.id for pulse in pulse_sequence}
 
@@ -371,8 +410,10 @@ def _(
     stops = []
     indexes = []
     expts = 0
+    delay_starts = None
     for sweeper in sweeperlist:
-        start, stop, _ = sweeper.irange
+        # qibosoq sweeps linearly, reaching the last value
+        start, stop = sweeper.values[0], sweeper.values[-1]
         expts = len(sweeper.values)
         if sweeper.parameter is Parameter.offset:
             assert sweeper.channels is not None
@@ -396,14 +437,18 @@ def _(
         elif sweeper.parameter is Parameter.frequency:
             assert sweeper.channels is not None
             for ch_id in sweeper.channels:
-                pulse = next((p for ch, p, _ in ordered_sequence if ch == ch_id), None)
-                if pulse is None:
-                    continue
-                parameters.append(rfsoc.Parameter.FREQUENCY)
-                # TODO what happens if more than one pulse are on the same channel?
-                indexes.append(get_index(pulse_sequence, pulse))
-                starts.append(start)
-                stops.append(stop)
+                # the readouts of a probe are on its acquisition channels
+                probed = {
+                    acq_id
+                    for acq_id, acq in channels.items()
+                    if isinstance(acq, AcquisitionChannel) and acq.probe == ch_id
+                }
+                for idx, (ch, pulse) in enumerate(ordered_sequence):
+                    if ch == ch_id or (ch in probed and isinstance(pulse, Readout)):
+                        parameters.append(rfsoc.Parameter.FREQUENCY)
+                        indexes.append(idx)
+                        starts.append(start)
+                        stops.append(stop)
 
         elif sweeper.parameter is Parameter.amplitude:
             assert sweeper.pulses is not None
@@ -431,22 +476,20 @@ def _(
                 stops.append(stop)
 
         elif sweeper.parameter is Parameter.duration:
-            assert sweeper.pulses is not None
-            if not isinstance(sweeper.pulses[0], Delay):
-                raise RuntimeError("Only delay sweepers are convertible.")
-
-            for pulse in sweeper.pulses:
+            if delay_starts is not None:
+                continue  # parallel delays are converted together
+            delay_starts = delay_sweep_starts(sweeperlist, sequence)
+            if delay_starts is None:
+                raise RuntimeError(
+                    "Only delay sweepers moving the next elements linearly are "
+                    "convertible."
+                )
+            # the swept value is the start of the moved element, from the previous one
+            for idx, (first, last) in delay_starts.items():
                 parameters.append(rfsoc.Parameter.DELAY)
-                # counting the index of the pulse (without delay pulses)
-                for idx, p in enumerate(pulse_sequence):
-                    if (
-                        p.id in delay_equivalence
-                        and pulse.id in delay_equivalence[p.id]
-                    ):
-                        indexes.append(idx)
-
-                starts.append(start)
-                stops.append(stop)
+                indexes.append(idx)
+                starts.append(first * nano / micro)
+                stops.append(last * nano / micro)
         else:
             raise RuntimeError(
                 f"In the sweeper conversion function, sweeper of type {type(sweeper)} is not convertible."

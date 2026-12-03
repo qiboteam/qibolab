@@ -24,11 +24,11 @@ from qibolab._core.execution_parameters import (
 from qibolab._core.identifier import ChannelId, Result
 from qibolab._core.instruments.abstract import Controller
 from qibolab._core.pulses import Pulse, Readout
-from qibolab._core.pulses.pulse import PulseId
+from qibolab._core.pulses.pulse import Acquisition, PulseId
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import ParallelSweepers, Parameter, Sweeper
 
-from .convert import convert, convert_units_sweeper
+from .convert import convert, convert_units_sweeper, delay_sweep_starts
 
 __all__ = ["RFSoC"]
 
@@ -89,7 +89,15 @@ class RFSoC(Controller):
             _validate_input_command(seq, options, sweepers)
             _update_cfg(self.cfg, options)
 
-            fw = _firmware_loops(seq, sweepers, configs, self.channels)
+            soccfg = self._firmware_config() if sweepers else {}
+            fw = _firmware_loops(
+                seq,
+                sweepers,
+                configs,
+                self.channels,
+                Firmware.from_soccfg(soccfg) if soccfg else None,
+                soccfg["tprocs"][0].get("f_time") if soccfg else None,
+            )
             res = self._sweep(configs, seq, sweepers, len(sweepers) - fw, options, {})
             results |= _reshape_sweep_results(res, sweepers, options)
 
@@ -161,7 +169,11 @@ class RFSoC(Controller):
             opcode,
         )
 
-        acq_chs = np.unique([acq[0] for acq in sequence.acquisitions])
+        # qibosoq returns the readouts by ascending ADC
+        acq_chs = sorted(
+            dict.fromkeys(ch for ch, _ in sequence.acquisitions),
+            key=lambda ch: int(self.channels[ch].path),
+        )
 
         for idx, this_ch in enumerate(acq_chs):
             this_ch_acq = [
@@ -364,50 +376,88 @@ def _firmware_loops(
     sweepers: list[ParallelSweepers],
     configs: dict[str, Config],
     channels: dict[ChannelId, Channel],
+    firmware: Firmware | None = None,
+    time_clock: float | None = None,
 ) -> int:
-    """Check if a sweeper must be run with python loop or on hardware.
+    """Count the innermost sweepers that can run on hardware (qick loops).
 
     To be run on qick internal loop a sweep must:
-        * not be on the readout frequency
-        * not be a duration sweeper
+        * change a pulse of the sequence
+        * have equally spaced values
         * not be a duration_interpolated sweeper
+        * not be a duration sweeper, except for delays on tProc v2 firmware
+          (one sweep per sequence, moving the next elements linearly, by steps
+          of whole timing clock cycles)
+        * not be on the readout frequency, except for readouts configured by
+          the tProc v2 (dynamic readouts)
         * only one pulse per channel supported
         * flux pulses are not compatible with sweepers
 
     Args:
-        sequence (`qibolab.pulses.PulseSequence`). Pulse sequence to play.
-        *sweepers (`qibosoq.abstract.Sweeper`): Sweeper objects.
+        sequence: pulse sequence to play.
+        sweepers: sweepers, from the outermost.
+        firmware: board firmware, the tProc v1 rules apply if unknown.
+        time_clock: tProc timing clock (MHz), delays are swept in its cycles.
     Returns:
-        A boolean value true if the sweeper must be executed by python
-        loop, false otherwise
+        The number of innermost sweepers to run on hardware.
     """
     if any(
         isinstance(p, Pulse) and isinstance(configs[ch], DcConfig) for ch, p in sequence
     ):
         return 0
 
+    tproc_v2 = firmware is not None and firmware.tproc_version == 2
+    probed = {
+        ch.probe: ch_id
+        for ch_id, ch in channels.items()
+        if isinstance(ch, AcquisitionChannel) and ch.probe is not None
+    }
+    delay_sweeps = 0
+
     n = 0
     for parsweep in reversed(sweepers):
         # qibosoq loops need a swept parameter, the sweep may act only on other
         # sequences of the same experiment
-        if not any(_sweeps_sequence(s, sequence) for s in parsweep):
+        if not any(_sweeps_sequence(s, sequence, probed) for s in parsweep):
+            return n
+        if not all(_linear(s) for s in parsweep):
             return n
         if any(s.parameter is Parameter.duration_interpolated for s in parsweep):
             return n
         if any(s.parameter is Parameter.duration for s in parsweep):
-            return n
-
-        if any(
-            s.parameter is Parameter.frequency
-            and s.channels is not None
-            and any(
-                (isinstance(ch, AcquisitionChannel) or "probe" in ch)
-                for ch in s.channels
+            # qibosoq sets the start of the moved elements, one sweep at a time
+            starts = (
+                delay_sweep_starts(parsweep, sequence)
+                if all(s.parameter is Parameter.duration for s in parsweep)
+                else None
             )
-            for s in parsweep
-        ):
-            # if it's a sweep on the readout freq do a python sweep
-            return n
+            if not (
+                tproc_v2
+                and time_clock is not None
+                and delay_sweeps == 0
+                and starts is not None
+                and _exact_delays(starts, len(parsweep[0].values), time_clock)
+            ):
+                return n
+            delay_sweeps += 1
+            n += 1
+            continue
+
+        for s in parsweep:
+            if s.parameter is not Parameter.frequency or s.channels is None:
+                continue
+            for ch in s.channels:
+                if isinstance(channels[ch], AcquisitionChannel):
+                    return n
+                # the readout frequency is set by the tProc only on v2 dynamic
+                # readouts, played with Readout pulses
+                hardware_readout = (
+                    tproc_v2
+                    and ch in probed
+                    and _dynamic_readout(sequence, ch, probed[ch], channels, firmware)
+                )
+                if (ch in probed or "probe" in ch) and not hardware_readout:
+                    return n
 
         for s in parsweep:
             if s.channels is not None:
@@ -424,9 +474,11 @@ def _firmware_loops(
                 path = channels[ch].path
                 pulses_in_path = []
                 for p_ch, pulse in sequence:
-                    # Type check so that ADC and DACs are not compared
+                    # Type check so that ADC and DACs are not compared, delays,
+                    # aligns and virtual Z are not played
                     if (
-                        type(channels[p_ch]) is type(channels[ch])
+                        isinstance(pulse, (Pulse, Readout, Acquisition))
+                        and type(channels[p_ch]) is type(channels[ch])
                         and channels[p_ch].path == path
                     ):
                         pulses_in_path.append(pulse)
@@ -440,17 +492,90 @@ def _firmware_loops(
     return n
 
 
-def _sweeps_sequence(sweeper: Sweeper, sequence: PulseSequence) -> bool:
-    """Check if the sweeper changes a pulse of the sequence, or a bias."""
+def _exact_delays(
+    starts: dict[int, tuple[float, float]], points: int, time_clock: float
+) -> bool:
+    """Whether qick sweeps the starts (ns) as the software sweep would.
+
+    qick rounds the first start and the span to clock cycles, and truncates the
+    step: the delays are exact only for steps of whole cycles. Otherwise the
+    sweep runs in software, with a warning.
+    """
+    cycle = 1e3 / time_clock
+    k = np.arange(points)
+    for first, last in starts.values():
+        span = round((last - first) / cycle)
+        step = int(np.trunc(span / (points - 1)))
+        requested = first + (last - first) * k / (points - 1)
+        if not np.array_equal(
+            round(first / cycle) + step * k, np.round(requested / cycle)
+        ):
+            step_ns = (last - first) / (points - 1)
+            log.warning(
+                f"Sweeping a delay by {step_ns:g} ns in software: steps of whole "
+                f"{cycle:.4g} ns clock cycles (e.g. {_cycles(step_ns, cycle)}) run "
+                "on hardware."
+            )
+            return False
+    return True
+
+
+def _cycles(step: float, cycle: float) -> str:
+    """Steps of whole clock cycles around ``step`` (ns)."""
+    cycles = max(abs(step) / cycle, 1)
+    near = sorted({max(int(np.floor(cycles)), 1), int(np.ceil(cycles))})
+    return " or ".join(f"{np.sign(step) * n * cycle:.4f} ns" for n in near)
+
+
+def _linear(sweeper: Sweeper) -> bool:
+    """Whether the sweeper values are equally spaced, as in qick sweeps."""
+    assert sweeper.values is not None
+    steps = np.diff(sweeper.values)
+    return len(steps) == 0 or bool(np.allclose(steps, steps[0]))
+
+
+def _dynamic_readout(
+    sequence: PulseSequence,
+    probe: ChannelId,
+    acquisition: ChannelId,
+    channels: dict[ChannelId, Channel],
+    firmware: Firmware,
+) -> bool:
+    """Whether the tProc can sweep the frequency of a probe and its readout.
+
+    The readout must be configured by the tProc, and the probe played on a single
+    tone generator, only within readouts: a probe pulse with a separate
+    acquisition would sweep the generator, but not the down-conversion.
+    """
+    readout = firmware.readouts[int(channels[acquisition].path)]
+    generator = firmware.gens[int(channels[probe].path)]
+    if not readout.tproc_controlled or generator.is_mux:
+        return False
+    played = [ch for ch, p in sequence if isinstance(p, (Pulse, Acquisition))]
+    return probe not in played and acquisition not in played
+
+
+def _sweeps_sequence(
+    sweeper: Sweeper,
+    sequence: PulseSequence,
+    probed: dict[ChannelId, ChannelId] | None = None,
+) -> bool:
+    """Check if the sweeper changes a pulse of the sequence, or a bias.
+
+    A probe channel changes the readouts of its acquisition channel (``probed``).
+    """
     if sweeper.pulses is not None:
         ids = {pulse.id for _, pulse in sequence}
         return any(pulse.id in ids for pulse in sweeper.pulses)
     assert sweeper.channels is not None
     if sweeper.parameter is Parameter.offset:
         return True
+    probed = probed or {}
+    swept = set(sweeper.channels) | {
+        probed[ch] for ch in sweeper.channels if ch in probed
+    }
     return any(
-        ch in sweeper.channels and isinstance(pulse, (Pulse, Readout))
-        for ch, pulse in sequence
+        ch in swept and isinstance(pulse, (Pulse, Readout)) for ch, pulse in sequence
     )
 
 
