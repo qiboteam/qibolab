@@ -302,18 +302,16 @@ def test_sampling_rate_unknown_firmware(monkeypatch):
         (Custom(i_=np.linspace(0, 1, 5), q_=np.zeros(5)), 5),
     ],
 )
-def test_arbitrary_envelope_samples(server, monkeypatch, envelope, samples):
+def test_arbitrary_envelope_samples(server, envelope, samples):
     """Arbitrary envelopes do not depend on the raw trace rate."""
-
-    def unreachable(host, port):
-        raise AssertionError("the firmware is not needed to play pulses")
-
-    monkeypatch.setattr(board_module.client, "get_firmware_config", unreachable)
     drive = Pulse(duration=40, amplitude=0.5, envelope=envelope)
     sequence = PulseSequence([("drive", drive), ("acq", _readout())])
     options = _options(AcquisitionType.INTEGRATION, AveragingMode.CYCLIC)
+    controller = _controller()
 
-    _controller().play(_configs(), [sequence], options, [])
+    controller.play(_configs(), [sequence], options, [])
+
+    assert controller._sampling_rate is None  # the raw trace rate is never read
 
     (element,) = (e for e in server.commands[0]["sequence"] if e["type"] == "drive")
     assert len(element["i_values"]) == samples
@@ -437,6 +435,34 @@ def test_separate_acquisition_uses_the_probe():
     assert measurement["frequency"] == pytest.approx(500)  # MHz, probe minus LO
     assert measurement["dac"] == 0  # the probe DAC
     assert measurement["adc"] == 1
+
+
+@pytest.mark.parametrize("delay, ticks", [(0, 0), (436, 109), (520.8, 130)])
+def test_time_of_flight_from_acquisition_delay(server, delay, ticks):
+    """The acquisition delay (ns) is sent as time of flight in tProc ticks."""
+    controller = _controller()
+    configs = _configs()
+    configs["acq"] = configs["acq"].model_copy(update={"delay": delay})
+    sequence = PulseSequence([("acq", _readout())])
+
+    controller.play(configs, [sequence], ExecutionParameters(nshots=NSHOTS), [])
+
+    assert server.commands[-1]["cfg"]["ro_time_of_flight"] == ticks
+
+
+def test_time_of_flight_unknown_clock(server, caplog):
+    """Without the firmware the configured time of flight is kept."""
+    server.firmware = {}
+    controller = _controller()
+    controller.cfg.ro_time_of_flight = 77
+    configs = _configs()
+    configs["acq"] = configs["acq"].model_copy(update={"delay": 436})
+    sequence = PulseSequence([("acq", _readout())])
+
+    controller.play(configs, [sequence], ExecutionParameters(nshots=NSHOTS), [])
+
+    assert server.commands[-1]["cfg"]["ro_time_of_flight"] == 77
+    assert "Unknown tProc clock" in caplog.text
 
 
 def test_probe_frequency_sweeps_the_readout():

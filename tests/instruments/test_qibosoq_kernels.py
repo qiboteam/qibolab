@@ -119,7 +119,7 @@ def test_kernel_not_sent_in_raw(server):
         rfsoc.OperationCode.EXECUTE_PULSE_SEQUENCE_RAW
     )
     assert "weights" not in server.commands[-1]
-    assert server.queries == []
+    assert server.queries == [("host", 6000)]  # only for the time of flight clock
 
 
 def test_kernel_ignored_without_weighted_buffer(server):
@@ -145,8 +145,8 @@ def test_kernel_ignored_by_old_server(server, monkeypatch):
     assert "weights" not in server.commands[-1]
 
 
-def test_no_kernel_no_firmware_query(server):
+def test_no_kernel_no_weights(server):
     _play(_controller(), _configs(kernel=None))
 
     assert "weights" not in server.commands[-1]
-    assert server.queries == []
+    assert server.queries == [("host", 6000)]  # only for the time of flight clock

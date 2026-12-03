@@ -216,6 +216,8 @@ class RFSoC(Controller):
                 raise RuntimeError("Sweep not permitted in RAW mode.")
             opcode = rfsoc.OperationCode.EXECUTE_SWEEPS
 
+        self.cfg.ro_time_of_flight = self._time_of_flight(sequence, configs)
+
         qubits = []
         for ch in self.channels:
             if isinstance(self.channels[ch], DcChannel):
@@ -298,6 +300,38 @@ class RFSoC(Controller):
             else:
                 log.warning(f"Ignoring the kernel of {ch}: ADC {adc} is not weighted.")
         return weights
+
+    def _time_of_flight(
+        self, sequence: PulseSequence, configs: dict[str, Config]
+    ) -> int:
+        """Readout time of flight, in tProc ticks.
+
+        It is the ``delay`` (ns) of the acquisition configs, from the start of the
+        probe to the start of the acquisition, converted with the tProc clock of
+        the board. Without acquisitions or a known clock, ``cfg.ro_time_of_flight``
+        is kept.
+        """
+        delays = {
+            cast(AcquisitionConfig, configs[ch]).delay
+            for ch, _ in sequence.acquisitions
+        }
+        if not delays:
+            return self.cfg.ro_time_of_flight
+        if len(delays) > 1:
+            # qibosoq has a single time of flight for all the readouts
+            log.warning(
+                f"Acquisitions with different delays {sorted(delays)} ns, "
+                "using the largest."
+            )
+        soccfg = self._firmware_config()
+        f_time = soccfg["tprocs"][0].get("f_time") if soccfg else None  # MHz
+        if f_time is None:
+            log.warning(
+                "Unknown tProc clock, the acquisition delay is ignored: "
+                f"time of flight {self.cfg.ro_time_of_flight} ticks."
+            )
+            return self.cfg.ro_time_of_flight
+        return round(max(delays) * nano * f_time * mega)
 
     def _firmware_config(self) -> Any:
         """Ask the qibosoq server the firmware configuration, once."""
