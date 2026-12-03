@@ -324,13 +324,20 @@ def _(
     adc = 0  # Assign adc 0 to ensure frequency matching
     dac = int(ch.path)
     if isinstance(pulse, Acquisition):
-        freq = (configs[ch_id].frequency - lo_frequency) / mega
+        assert isinstance(ch, AcquisitionChannel)
+        probe_id = ch.probe
+        assert probe_id is not None
+        # the acquisition has no frequency: demodulate at the probe frequency,
+        # matched to the DAC that plays the probe
+        probe_ch = channels[probe_id]
+        lo_frequency = get_lo_frequency(probe_ch, configs)
+        freq = (configs[probe_id].frequency - lo_frequency) / mega
         return rfsoc_pulses.Measurement(
             type="readout",
             frequency=freq,
             start_delay=start_delay,
             duration=pulse.duration * nano / micro,
-            dac=0,  # Fix frequency matching to 0-dac
+            dac=int(probe_ch.path),
             adc=int(ch.path),
         )
     if isinstance(pulse, Readout):

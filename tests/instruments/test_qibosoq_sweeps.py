@@ -422,6 +422,23 @@ def test_probe_frequency_with_separate_acquisition():
     assert _loops(sequence, [[_probe_frequency()]], firmware) == 0
 
 
+def test_separate_acquisition_uses_the_probe():
+    """A bare acquisition is demodulated at its probe frequency, on its probe DAC."""
+    channels = _controller().channels
+    channels["probe"] = IqChannel(device="rfsoc", path="0", lo="lo")
+    configs = _configs() | {"lo": OscillatorConfig(frequency=5.5e9, power=0)}
+    probe = Pulse(duration=100, amplitude=0.2, envelope=Rectangular())
+    sequence = PulseSequence([("probe", probe), ("acq", Acquisition(duration=100))])
+
+    converted = convert(sequence, ENVELOPE_SAMPLING_RATE, channels, configs)
+
+    measurement = converted[-1]
+    assert measurement["type"] == "readout"
+    assert measurement["frequency"] == pytest.approx(500)  # MHz, probe minus LO
+    assert measurement["dac"] == 0  # the probe DAC
+    assert measurement["adc"] == 1
+
+
 def test_probe_frequency_sweeps_the_readout():
     channels = _controller().channels
     channels["probe"] = IqChannel(device="rfsoc", path="0", lo="lo")
