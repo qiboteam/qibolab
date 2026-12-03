@@ -28,7 +28,12 @@ from qibolab._core.pulses.pulse import Acquisition, PulseId
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import ParallelSweepers, Parameter, Sweeper
 
-from .convert import convert, convert_units_sweeper, delay_sweep_starts
+from .convert import (
+    convert,
+    convert_units_sweeper,
+    delay_sweep_starts,
+    sent_sequence,
+)
 
 __all__ = ["RFSoC"]
 
@@ -169,17 +174,22 @@ class RFSoC(Controller):
             opcode,
         )
 
-        # qibosoq returns the readouts by ascending ADC
-        acq_chs = sorted(
-            dict.fromkeys(ch for ch, _ in sequence.acquisitions),
-            key=lambda ch: int(self.channels[ch].path),
-        )
+        # qibosoq returns the readouts by ascending ADC, in execution order per
+        # ADC: several acquisition channels may share one ADC
+        acquisitions = [
+            (ch, pulse)
+            for ch, pulse, _, _ in sent_sequence(sequence)
+            if isinstance(pulse, (Acquisition, Readout))
+        ]
+        adcs = sorted({int(self.channels[ch].path) for ch, _ in acquisitions})
 
-        for idx, this_ch in enumerate(acq_chs):
-            this_ch_acq = [
-                (ch, acq) for ch, acq in sequence.acquisitions if ch == this_ch
+        for idx, adc in enumerate(adcs):
+            adc_acq = [
+                (ch, acq)
+                for ch, acq in acquisitions
+                if int(self.channels[ch].path) == adc
             ]
-            for i, q, (ch, acq) in zip(toti[idx], totq[idx], this_ch_acq):
+            for i, q, (ch, acq) in zip(toti[idx], totq[idx], adc_acq):
                 if options.acquisition_type is AcquisitionType.DISCRIMINATION:
                     config = cast(AcquisitionConfig, configs[ch])
                     angle, threshold = config.iq_angle, config.threshold

@@ -640,3 +640,32 @@ def test_results_by_adc(server, monkeypatch):
 
     assert results[first.id][0] == pytest.approx(1)
     assert results[second.id][0] == pytest.approx(0)
+
+
+def test_results_of_channels_sharing_an_adc(server, monkeypatch):
+    """Readouts of several channels on one ADC come back in execution order."""
+    channels = _controller().channels
+    channels["probe_b"] = IqChannel(device="rfsoc", path="0")
+    channels["acq_b"] = AcquisitionChannel(device="rfsoc", path="1", probe="probe_b")
+    configs = _configs() | {
+        "probe_b": IqConfig(frequency=6.1e9),
+        "acq_b": _configs()["acq"],
+    }
+    first, second = _readout(), _readout()
+    # "acq_b" is played first, "acq" after it
+    sequence = PulseSequence(
+        [("acq_b", second), ("acq", Delay(duration=200)), ("acq", first)]
+    )
+
+    def connect(commands, host, port):
+        readouts = [e for e in commands["sequence"] if e["type"] == "readout"]
+        i = [[[float(n)] for n in range(len(readouts))]]
+        return i, i
+
+    monkeypatch.setattr(board_module.client, "connect", connect)
+    options = _options(AcquisitionType.INTEGRATION, AveragingMode.CYCLIC)
+    controller = RFSoC(address="host:6000", channels=channels)
+    results = controller.play(configs, [sequence], options, [])
+
+    assert results[second.id][0] == pytest.approx(0)
+    assert results[first.id][0] == pytest.approx(1)
