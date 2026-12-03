@@ -4,6 +4,9 @@ from typing import ClassVar
 
 import numpy as np
 import pytest
+
+pytest.importorskip("qibosoq")
+
 import qibosoq.components.base as rfsoc
 from qibosoq.firmware import Firmware
 

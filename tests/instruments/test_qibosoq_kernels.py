@@ -4,6 +4,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pytest
+
+pytest.importorskip("qibosoq")
+
 import qibosoq.components.base as rfsoc
 
 from qibolab._core.components.channels import AcquisitionChannel, IqChannel
