@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from ..components import Config, DcConfig
-from ..components.channels import Channel
+from ..components import ChannelConfig, Config
+from ..components.channels import AcquisitionChannel, Channel
 from ..execution_parameters import ExecutionParameters
 from ..identifier import ChannelId, QubitId, QubitPairId, Result
 from ..instruments.abstract import Controller, InstrumentMap
@@ -44,20 +44,29 @@ def _unique_acquisitions(sequences: list[PulseSequence]) -> bool:
     return len(ids) == len(set(ids))
 
 
+def _line(id_: ChannelId, channel: Channel) -> ChannelId:
+    """Line through which the channel reaches the qubit.
+
+    Readouts are played on acquisition channels, but their probe pulses are sent through
+    the probe line, so they are postponed by the probe latency.
+    """
+    return (channel.probe if isinstance(channel, AcquisitionChannel) else None) or id_
+
+
 def _compensate_latencies(
     sequence: PulseSequence, latencies: dict[ChannelId, float]
 ) -> PulseSequence:
     """Postpone everything played on each channel by its latency.
 
-    Channels are shifted relative to the one with the smallest latency, channels
-    without one counting as zero. Aligns are resolved first, otherwise they would
-    absorb the latency.
+    Aligns are resolved first, otherwise they would absorb the latency.
     """
     resolved = sequence.align_to_delays()
-    shifts = {ch: latencies.get(ch, 0.0) for ch in resolved.channels}
-    start = min(shifts.values(), default=0.0)
     return PulseSequence(
-        [(ch, Delay(duration=s - start)) for ch, s in shifts.items() if s > start]
+        [
+            (ch, Delay(duration=latencies[ch]))
+            for ch in resolved.channels
+            if ch in latencies
+        ]
         + list(resolved)
     )
 
@@ -293,8 +302,9 @@ class Platform:
 
         latencies = {
             ch: cfg.latency
-            for ch, cfg in configs.items()
-            if isinstance(cfg, DcConfig) and cfg.latency != 0
+            for ch, channel in self.channels.items()
+            if isinstance(cfg := configs.get(_line(ch, channel)), ChannelConfig)
+            and cfg.latency > 0
         }
         compensated_sequences = (
             [_compensate_latencies(seq, latencies) for seq in sequences]

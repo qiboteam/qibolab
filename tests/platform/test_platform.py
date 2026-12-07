@@ -3,8 +3,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
-from qibolab._core.components import AcquisitionConfig, IqConfig, OscillatorConfig
+from qibolab._core.components import (
+    AcquisitionConfig,
+    DcConfig,
+    IqConfig,
+    OscillatorConfig,
+)
 from qibolab._core.dummy import create_dummy
 from qibolab._core.dummy.platform import FOLDER as DUMMY_FOLDER
 from qibolab._core.native import SingleQubitNatives, TwoQubitNatives
@@ -175,14 +181,14 @@ def test_dump_platform(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "latency, flux, drive",
+    "channel, latency, flux, drive",
     [
-        (3, [3, 10, 5], [10]),
-        # a negative latency postpones the other channels instead
-        (-3, [10, 5], [3, 10]),
+        ("flux", 3, [3, 10, 5], [10]),
+        # a latency on the drive postpones the drive instead
+        ("drive", 3, [10, 5], [3, 10]),
     ],
 )
-def test_flux_latency(platform: Platform, monkeypatch, latency, flux, drive):
+def test_latency(platform: Platform, monkeypatch, channel, latency, flux, drive):
     qubit = platform.qubits[0]
     sequence = PulseSequence([(qubit.drive, Delay(duration=10))])
     sequence.align([qubit.drive, qubit.flux])
@@ -192,9 +198,34 @@ def test_flux_latency(platform: Platform, monkeypatch, latency, flux, drive):
     monkeypatch.setattr(
         platform, "_execute", lambda sequences, *args: executed.extend(sequences) or {}
     )
-    platform.execute([sequence], updates=[{qubit.flux: {"latency": latency}}])
+    platform.execute(
+        [sequence], updates=[{getattr(qubit, channel): {"latency": latency}}]
+    )
 
     # the latency is prepended after the align is resolved, so it is not absorbed
     [postponed] = executed
     assert [p.duration for p in postponed.channel(qubit.flux)] == flux
     assert [p.duration for p in postponed.channel(qubit.drive)] == drive
+
+
+def test_negative_latency():
+    with pytest.raises(ValidationError):
+        DcConfig(offset=0.0, latency=-1.0)
+
+
+def test_probe_latency(platform: Platform, monkeypatch):
+    qubit = platform.qubits[0]
+    sequence = PulseSequence([(qubit.drive, Delay(duration=10))])
+    sequence.align([qubit.drive, qubit.acquisition])
+    sequence.append((qubit.acquisition, Delay(duration=5)))
+
+    executed = []
+    monkeypatch.setattr(
+        platform, "_execute", lambda sequences, *args: executed.extend(sequences) or {}
+    )
+    platform.execute([sequence], updates=[{qubit.probe: {"latency": 3}}])
+
+    # the readout is played on the acquisition channel, postponed with its probe
+    [postponed] = executed
+    assert [p.duration for p in postponed.channel(qubit.acquisition)] == [3, 10, 5]
+    assert [p.duration for p in postponed.channel(qubit.drive)] == [10]

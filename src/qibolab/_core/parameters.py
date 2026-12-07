@@ -17,7 +17,7 @@ from pydantic import (
 )
 from pydantic_core import core_schema
 
-from .components import ChannelConfig, Config
+from .components import BuiltinConfig, Config
 from .execution_parameters import ConfigUpdate, ExecutionParameters, Update
 from .identifier import QubitId, QubitPairId
 from .native import SingleQubitNatives, TwoQubitNatives
@@ -128,7 +128,7 @@ This is assumed to always be in its serialized form.
 """
 
 _ChannelConfigT = UnionType | type[Config]
-_BUILTIN_CONFIGS: tuple[_ChannelConfigT, ...] = (ChannelConfig,)
+_BUILTIN_CONFIGS: tuple[_ChannelConfigT, ...] = (BuiltinConfig,)
 
 
 class ConfigKinds:
