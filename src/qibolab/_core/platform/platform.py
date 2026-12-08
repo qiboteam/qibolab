@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..components import ChannelConfig, Config
-from ..components.channels import AcquisitionChannel, Channel
+from ..components.channels import Channel
 from ..execution_parameters import ExecutionParameters
 from ..identifier import ChannelId, QubitId, QubitPairId, Result
 from ..instruments.abstract import Controller, InstrumentMap
@@ -42,15 +42,6 @@ def _unique_acquisitions(sequences: list[PulseSequence]) -> bool:
         ids += (p.id for _, p in seq.acquisitions)
 
     return len(ids) == len(set(ids))
-
-
-def _line(id_: ChannelId, channel: Channel) -> ChannelId:
-    """Line through which the channel reaches the qubit.
-
-    Readouts are played on acquisition channels, but their probe pulses are sent through
-    the probe line, so they are postponed by the probe latency.
-    """
-    return (channel.probe if isinstance(channel, AcquisitionChannel) else None) or id_
 
 
 def _compensate_latencies(
@@ -303,7 +294,8 @@ class Platform:
         latencies = {
             ch: cfg.latency
             for ch, channel in self.channels.items()
-            if isinstance(cfg := configs.get(_line(ch, channel)), ChannelConfig)
+            # readout probes are delayed by the latency of their probe line
+            if isinstance(cfg := configs.get(channel.iqout(ch) or ch), ChannelConfig)
             and cfg.latency > 0
         }
         compensated_sequences = (
