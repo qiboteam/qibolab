@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from ..components import Config
+from ..components import ChannelConfig, Config
 from ..components.channels import Channel
 from ..execution_parameters import ExecutionParameters
 from ..identifier import ChannelId, QubitId, QubitPairId, Result
@@ -18,7 +18,7 @@ from ..parameters import (
     Update,
     update_configs,
 )
-from ..pulses import PulseId
+from ..pulses import Delay, PulseId
 from ..qubits import Qubit, QubitMap
 from ..sequence import PulseSequence
 from ..sweeper import ParallelSweepers
@@ -42,6 +42,24 @@ def _unique_acquisitions(sequences: list[PulseSequence]) -> bool:
         ids += (p.id for _, p in seq.acquisitions)
 
     return len(ids) == len(set(ids))
+
+
+def _compensate_latencies(
+    sequence: PulseSequence, latencies: dict[ChannelId, float]
+) -> PulseSequence:
+    """Postpone everything played on each channel by its latency.
+
+    Aligns are resolved first, otherwise they would absorb the latency.
+    """
+    resolved = sequence.align_to_delays()
+    return PulseSequence(
+        [
+            (ch, Delay(duration=latencies[ch]))
+            for ch in resolved.channels
+            if ch in latencies
+        ]
+        + list(resolved)
+    )
 
 
 @dataclass
@@ -273,13 +291,24 @@ class Platform:
         configs = self.parameters.configs.copy()
         update_configs(configs, options.updates)
 
+        latencies = {
+            ch: cfg.latency
+            for ch, cfg in configs.items()
+            if isinstance(cfg, ChannelConfig) and cfg.latency > 0
+        }
+        compensated_sequences = (
+            [_compensate_latencies(seq, latencies) for seq in sequences]
+            if latencies
+            else sequences
+        )
+
         # for components that represent aux external instruments (e.g. lo) to the main
         # control instrument set the config directly
         for name, cfg in configs.items():
             if name in self.instruments:
                 self.instruments[name].setup(**cfg.model_dump(exclude={"kind"}))
 
-        results = self._execute(sequences, options, configs, sweepers)
+        results = self._execute(compensated_sequences, options, configs, sweepers)
 
         return results
 

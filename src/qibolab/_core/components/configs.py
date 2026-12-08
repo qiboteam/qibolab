@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, NonNegativeFloat
 
 from ..serialize import Model, NdArray, eq
 from .filters import Filter
 
 __all__ = [
     "AcquisitionConfig",
+    "BuiltinConfig",
     "ChannelConfig",
     "Config",
     "Configs",
@@ -38,7 +39,20 @@ Configs = dict[str, Config]
 """Configuration database."""
 
 
-class DcConfig(Config):
+class ChannelConfig(Config):
+    """Configuration shared by channels playing pulses."""
+
+    latency: NonNegativeFloat = 0.0
+    """Time [ns] by which everything played on the channel is postponed.
+
+    It compensates lines that reach the qubit at different times, so only differences
+    between latencies matter. It is applied with the delay resolution of the instrument.
+    Readouts are played on acquisition channels, so they are not postponed by the
+    latency of their probe channel.
+    """
+
+
+class DcConfig(ChannelConfig):
     """Configuration for a channel that can be used to send DC pulses (i.e.
     just envelopes without modulation)."""
 
@@ -86,7 +100,7 @@ class MixerOffsetConfig(Config):
     """DC offset applied to the Q component [mV], to suppress LO leakage."""
 
 
-class IqConfig(Config):
+class IqConfig(ChannelConfig):
     """Per-channel IQ modulation configuration.
 
     Holds the carrier frequency of the channel together with the frequency-dependent
@@ -141,7 +155,7 @@ class LogConfig(Config):
     path: Path
 
 
-ChannelConfig = (
+BuiltinConfig = (
     DcConfig
     | MixerOffsetConfig
     | OscillatorConfig

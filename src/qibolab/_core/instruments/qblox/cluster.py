@@ -545,6 +545,11 @@ class Cluster(Controller):
         acquisitions = {}
         for slot, seqs in sequencers.items():
             for ch, seq in seqs.items():
+                sequence = sequences[ch]
+                # In continuous-waveform mode sequencers keep playing and never finish
+                if sequence.is_continuous_wave:
+                    continue
+
                 # wait all sequencers
                 status = self.cluster.get_sequencer_status(slot, seq, timeout=1)
                 if status.status is qblox.SequencerStatuses.ERROR:
@@ -552,11 +557,7 @@ class Cluster(Controller):
                 if status.status is qblox.SequencerStatuses.WARNING:
                     warnings.warn(f"slot: {slot}, seq: {seq}\n{status}")
 
-                # skip results retrieval for passive or inactive sequencers...
-                sequence = sequences.get(ch)
-                if sequence is None:
-                    continue
-                # ... and also for channels missing acquisition instructions
+                # skip results retrieval for channels missing acquisition instructions
                 seq_acqs = sequence.acquisitions
                 if len(seq_acqs) == 0:
                     continue

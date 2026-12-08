@@ -188,7 +188,7 @@ def _process_delay(pulse: Delay, params: set[Param]):
     if len(params) == 0:
         return [
             Line(
-                instruction=Wait(duration=int(pulse.duration)),
+                instruction=Wait(duration=round(pulse.duration)),
                 comment=f"id: 0x{pulse.id.hex[:5]}",
             )
         ]
@@ -332,8 +332,11 @@ def experiment(
 
     The synchronization (`wait_sync`) will guarantee the common start of all involved
     channels, which is otherwise hard to control (and debug).
+
+    Waits shorter than 4 ns cannot be played, so a leading wait shorter than that is
+    played as part of the `wait_sync` duration.
     """
-    return [UpdParam(duration=4), WaitSync(duration=4)] + [
+    events = [
         inst
         for block in (
             event(pulse, pulse_realization, acquisitions, merged_vzs)
@@ -341,3 +344,23 @@ def experiment(
         )
         for inst in block
     ]
+    first_wait = _immediate_wait_duration(events[0]) if events else None
+    # waits shorter than 4 ns cannot be played on their own, so they are merged into
+    # wait_sync. Longer waits are not simply always merged, since wait_sync cannot be
+    # longer than 2**16-1 ns.
+    short_wait = first_wait if first_wait is not None and first_wait < 4 else 0
+    remaining = events[1:] if short_wait else events
+    return [UpdParam(duration=4), WaitSync(duration=4 + short_wait)] + remaining
+
+
+def _immediate_wait_duration(element: Lineable) -> int | None:
+    """Duration of an immediate wait, ``None`` for anything else.
+
+    Waits whose duration is read from a register, as for swept delays, return ``None``.
+    """
+    instruction = element.instruction if isinstance(element, Line) else element
+    return (
+        instruction.duration
+        if isinstance(instruction, Wait) and isinstance(instruction.duration, int)
+        else None
+    )
