@@ -293,10 +293,8 @@ class Platform:
 
         latencies = {
             ch: cfg.latency
-            for ch, channel in self.channels.items()
-            # readout probes are delayed by the latency of their probe line
-            if isinstance(cfg := configs.get(channel.iqout(ch) or ch), ChannelConfig)
-            and cfg.latency > 0
+            for ch, cfg in configs.items()
+            if isinstance(cfg, ChannelConfig) and cfg.latency > 0
         }
         compensated_sequences = (
             [_compensate_latencies(seq, latencies) for seq in sequences]

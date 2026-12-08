@@ -47,7 +47,8 @@ class ChannelConfig(Config):
 
     It compensates lines that reach the qubit at different times, so only differences
     between latencies matter. It is applied with the delay resolution of the instrument.
-    On a probe line, it postpones the readouts played on its acquisition channel.
+    Readouts are played on acquisition channels, so they are not postponed by the
+    latency of their probe channel.
     """
 
 

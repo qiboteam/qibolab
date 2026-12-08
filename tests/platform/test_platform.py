@@ -225,7 +225,7 @@ def test_probe_latency(platform: Platform, monkeypatch):
     )
     platform.execute([sequence], updates=[{qubit.probe: {"latency": 3}}])
 
-    # the readout is played on the acquisition channel, postponed with its probe
+    # the readout is played on the acquisition channel, not postponed by its probe
     [postponed] = executed
-    assert [p.duration for p in postponed.channel(qubit.acquisition)] == [3, 10, 5]
+    assert [p.duration for p in postponed.channel(qubit.acquisition)] == [10, 5]
     assert [p.duration for p in postponed.channel(qubit.drive)] == [10]
