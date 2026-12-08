@@ -345,7 +345,9 @@ def experiment(
         for inst in block
     ]
     first_wait = _immediate_wait_duration(events[0]) if events else None
-    # longer waits are valid on their own, and wait_sync is not split if too long
+    # waits shorter than 4 ns cannot be played on their own, so they are merged into
+    # wait_sync. Longer waits are not simply always merged, since wait_sync cannot be
+    # longer than 2**16-1 ns.
     short_wait = first_wait if first_wait is not None and first_wait < 4 else 0
     remaining = events[1:] if short_wait else events
     return [UpdParam(duration=4), WaitSync(duration=4 + short_wait)] + remaining
