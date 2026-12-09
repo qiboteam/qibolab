@@ -103,45 +103,9 @@ def test_rotation_rx90(amplitude, theta):
 
 
 def test_two_qubit_natives_symmetric():
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-        CNOT=Native(PulseSequence()),
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
-
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is True
-
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-    )
-    assert natives.symmetric is True
-
-    natives = TwoQubitNatives(
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is True
-
-    natives = TwoQubitNatives(
-        CNOT=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
-
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-        CNOT=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
-
-    natives = TwoQubitNatives(
-        CNOT=Native(PulseSequence()),
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
+    assert TwoQubitNatives.symmetric("CZ")
+    assert TwoQubitNatives.symmetric("iSWAP")
+    assert not TwoQubitNatives.symmetric("CNOT")
 
 
 def test_single_qubit_natives_r_uuid_uniqueness():

@@ -19,7 +19,7 @@ from pydantic_core import core_schema
 
 from .components import BuiltinConfig, Config
 from .execution_parameters import ConfigUpdate, ExecutionParameters, Update
-from .identifier import QubitId, QubitPairId
+from .identifier import QubitId, QubitPairId, canonical
 from .native import SingleQubitNatives, TwoQubitNatives
 from .serialize import Model, replace
 
@@ -83,27 +83,31 @@ class TwoQubitContainer(dict[QubitPairId, TwoQubitNatives]):
 
     @classmethod
     def _validate(cls, value):
+        for pair, natives in value.items():
+            for gate in TwoQubitNatives.model_fields:
+                if (
+                    getattr(natives, gate) is not None
+                    and TwoQubitNatives.symmetric(gate)
+                    and pair != canonical(pair)
+                ):
+                    raise ValueError(
+                        f"Symmetric gate {gate} must be stored under the canonical pair"
+                        f" {canonical(pair)}, not {pair}."
+                    )
         return cls(value)
 
     @staticmethod
     def _serialize(value):
         return TypeAdapter(dict[QubitPairId, TwoQubitNatives]).dump_python(value)
 
-    def __getitem__(self, key: QubitPairId):
-        try:
-            return super().__getitem__(key)
-        except KeyError:
-            try:
-                value = super().__getitem__((key[1], key[0]))
-            except KeyError:
-                raise KeyError(
-                    f"No two-qubit gate for qubits {key} is defined in the platform."
-                )
-            if value.symmetric:
-                return value
-            raise KeyError(
-                f"Two-qubit gate {key} not symmetric and only {(key[1], key[0])} is defined in the platform."
-            )
+    @staticmethod
+    def key(pair: QubitPairId, gate: str) -> QubitPairId:
+        """Pair under which ``gate`` acting on ``pair`` is stored.
+
+        Symmetric gates are stored under the :func:`canonical` pair, the others under
+        ``pair`` itself, i.e. in their direction.
+        """
+        return canonical(pair) if TwoQubitNatives.symmetric(gate) else pair
 
 
 class NativeGates(Model):

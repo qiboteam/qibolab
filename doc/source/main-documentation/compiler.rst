@@ -34,6 +34,7 @@ On the other hand, the compilation process is taken care of automatically by the
 Once a circuit has been compiled, it is converted to a :class:`qibolab.PulseSequence` by the :class:`qibolab._core.compilers.compiler.Compiler`.
 This is a container of rules which define how each native gate can be translated to pulses.
 A rule is a Python function that accepts a Qibo gate and a platform object and returns the :class:`qibolab.PulseSequence` implementing this gate and a dictionary with potential virtual-Z phases that need to be applied in later pulses.
+Two-qubit rules receive the platform's two-qubit natives and the pair of qubits, and look up the native they play with ``two_qubit.key(pair, "CZ")``, since symmetric gates are stored under a canonical order of the pair.
 Examples of rules can be found on :py:mod:`qibolab._core.compilers.default`, which defines the default rules used by Qibolab.
 
 .. note::

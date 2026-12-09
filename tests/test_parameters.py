@@ -1,29 +1,41 @@
 from typing import Literal
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 
 from qibolab._core.components.configs import Config
+from qibolab._core.identifier import canonical
 from qibolab._core.native import Native, TwoQubitNatives
 from qibolab._core.parameters import ConfigKinds, Parameters, TwoQubitContainer
 from qibolab._core.platform.load import create_platform
 from qibolab._core.pulses.pulse import Pulse
 
 
+def test_canonical():
+    assert canonical((2, 0)) == (0, 2)
+    assert canonical((0, 2)) == (0, 2)
+    assert canonical(("q1", 0)) == (0, "q1")
+    assert canonical(("b", "a")) == ("a", "b")
+
+
 def test_two_qubit_container():
-    """The container guarantees access to symmetric interactions.
+    """Symmetric gates are stored under the canonical pair, the others in their
+    direction."""
+    assert TwoQubitContainer.key((1, 0), "CZ") == (0, 1)
+    assert TwoQubitContainer.key((0, 1), "CZ") == (0, 1)
+    assert TwoQubitContainer.key((1, 0), "CNOT") == (1, 0)
 
-    Swapped indexing is working (only with getitem, not other dict
-    methods) if all the registered natives are symmetric.
-    """
-    symmetric = TwoQubitContainer({(0, 1): TwoQubitNatives(CZ=Native())})
-    assert symmetric[1, 0].CZ is not None
 
-    asymmetric = TwoQubitContainer({(0, 1): TwoQubitNatives(CNOT=Native())})
-    with pytest.raises(KeyError):
-        asymmetric[(1, 0)]
-
-    empty = TwoQubitContainer({(0, 1): TwoQubitNatives()})
-    assert empty[(1, 0)] is not None
+def test_symmetric_gate_canonical_pair():
+    """Symmetric gates must be stored under the canonical pair."""
+    with pytest.raises(ValidationError, match="canonical"):
+        TypeAdapter(TwoQubitContainer).validate_python(
+            {(1, 0): TwoQubitNatives(CZ=Native())}
+        )
+    # asymmetric gates are stored in their direction
+    TypeAdapter(TwoQubitContainer).validate_python(
+        {(1, 0): TwoQubitNatives(CNOT=Native())}
+    )
 
 
 class DummyConfig(Config):
