@@ -634,7 +634,6 @@
             }
           ]
         ],
-        "CNOT": null,
         "iSWAP": [
           [
             "2/flux",
@@ -721,7 +720,6 @@
             }
           ]
         ],
-        "CNOT": null,
         "iSWAP": [
           [
             "2/flux",
@@ -877,7 +875,6 @@
             }
           ]
         ],
-        "CNOT": null,
         "iSWAP": [
           [
             "2/flux",

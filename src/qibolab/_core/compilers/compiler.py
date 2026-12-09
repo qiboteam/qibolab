@@ -24,6 +24,13 @@ from .default import (
 Rule = Callable[..., PulseSequence]
 """Compiler rule."""
 
+TWO_QUBIT_RULES: dict[type[gates.Gate], Rule] = {
+    gates.CZ: cz_rule,
+    gates.iSWAP: iswap_rule,
+    gates.CNOT: cnot_rule,
+}
+"""Default rules playing the two-qubit native labeled with the gate name."""
+
 
 @dataclass
 class Compiler:
@@ -45,14 +52,12 @@ class Compiler:
                 gates.I: identity_rule,
                 gates.Z: z_rule,
                 gates.RZ: rz_rule,
-                gates.CZ: cz_rule,
-                gates.iSWAP: iswap_rule,
-                gates.CNOT: cnot_rule,
                 gates.GPI2: gpi2_rule,
                 gates.GPI: gpi_rule,
                 gates.M: measurement_rule,
                 gates.Align: align_rule,
             }
+            | TWO_QUBIT_RULES
         )
 
     def register(self, gate_cls: type[gates.Gate]) -> Callable[[Rule], Rule]:

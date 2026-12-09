@@ -4,7 +4,7 @@ The format is explained in the :ref:`Loading platform parameters from
 JSON <parameters_json>` example.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from types import UnionType
 from typing import Annotated, Any, ClassVar, Union
 
@@ -15,11 +15,10 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
-from pydantic_core import core_schema
 
 from .components import BuiltinConfig, Config
 from .execution_parameters import ConfigUpdate, ExecutionParameters, Update
-from .identifier import QubitId, QubitPairId, canonical
+from .identifier import QubitId, QubitPairId
 from .native import SingleQubitNatives, TwoQubitNatives
 from .serialize import Model, replace
 
@@ -67,49 +66,6 @@ class Settings(Model):
         return options
 
 
-class TwoQubitContainer(dict[QubitPairId, TwoQubitNatives]):
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, source_type: Any, handler: Callable[[Any], core_schema.CoreSchema]
-    ) -> core_schema.CoreSchema:
-        schema = handler(dict[QubitPairId, TwoQubitNatives])
-        return core_schema.no_info_after_validator_function(
-            cls._validate,
-            schema,
-            serialization=core_schema.plain_serializer_function_ser_schema(
-                cls._serialize, info_arg=False
-            ),
-        )
-
-    @classmethod
-    def _validate(cls, value):
-        for pair, natives in value.items():
-            for gate in TwoQubitNatives.model_fields:
-                if (
-                    getattr(natives, gate) is not None
-                    and TwoQubitNatives.symmetric(gate)
-                    and pair != canonical(pair)
-                ):
-                    raise ValueError(
-                        f"Symmetric gate {gate} must be stored under the canonical pair"
-                        f" {canonical(pair)}, not {pair}."
-                    )
-        return cls(value)
-
-    @staticmethod
-    def _serialize(value):
-        return TypeAdapter(dict[QubitPairId, TwoQubitNatives]).dump_python(value)
-
-    @staticmethod
-    def key(pair: QubitPairId, gate: str) -> QubitPairId:
-        """Pair under which ``gate`` acting on ``pair`` is stored.
-
-        Symmetric gates are stored under the :func:`canonical` pair, the others under
-        ``pair`` itself, i.e. in their direction.
-        """
-        return canonical(pair) if TwoQubitNatives.symmetric(gate) else pair
-
-
 class NativeGates(Model):
     """Native gates parameters.
 
@@ -118,7 +74,7 @@ class NativeGates(Model):
 
     single_qubit: dict[QubitId, SingleQubitNatives] = Field(default_factory=dict)
     coupler: dict[QubitId, SingleQubitNatives] = Field(default_factory=dict)
-    two_qubit: TwoQubitContainer = Field(default_factory=dict)
+    two_qubit: dict[QubitPairId, TwoQubitNatives] = Field(default_factory=dict)
 
     @property
     def element(self) -> dict[QubitId, SingleQubitNatives]:

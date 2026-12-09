@@ -14,7 +14,7 @@ from ..components import (
     MixerOffsetConfig,
     OscillatorConfig,
 )
-from ..identifier import ChannelId, QubitPairId, canonical
+from ..identifier import ChannelId, QubitPairId
 from ..native import Native, SingleQubitNatives, TwoQubitNatives
 from ..parameters import NativeGates, Parameters, Settings
 from ..pulses import Acquisition, Pulse, Readout, Rectangular
@@ -84,11 +84,12 @@ def initialize_parameters(
 ) -> Parameters:
     """Generates default ``Parameters`` for a given hardware configuration."""
     natives = set(natives if natives is not None else ())
-    two_qubit_natives = natives & TwoQubitNatives.model_fields.keys()
-    if two_qubit_natives:
+    unknown = natives - SingleQubitNatives.model_fields.keys()
+    if unknown:
         raise ValueError(
-            f"Two-qubit gates {sorted(two_qubit_natives)} are not initialized: declare"
-            " the pairs with `pairs`, and create the gates by calibration."
+            f"Natives {sorted(unknown)} are not single-qubit gates. Two-qubit gates are"
+            " not initialized: declare the pairs with `pairs`, and create the gates by"
+            " calibration."
         )
     configs = {}
     for instrument in hardware.instruments.values():
@@ -104,7 +105,7 @@ def initialize_parameters(
         q: _native_builder(qubit, {"CP"}) for q, qubit in hardware.couplers.items()
     }
     two_qubit = {
-        canonical(TypeAdapter(QubitPairId).validate_python(pair)): TwoQubitNatives()
+        TypeAdapter(QubitPairId).validate_python(pair): TwoQubitNatives()
         for pair in (pairs if pairs is not None else ())
     }
 
