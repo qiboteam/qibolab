@@ -10,9 +10,14 @@ pytest.importorskip("qibosoq")
 import qibosoq.components.base as rfsoc
 from qibosoq.firmware import Firmware
 
-from qibolab._core.components.channels import AcquisitionChannel, IqChannel
+from qibolab._core.components.channels import (
+    AcquisitionChannel,
+    DcChannel,
+    IqChannel,
+)
 from qibolab._core.components.configs import (
     AcquisitionConfig,
+    DcConfig,
     IqConfig,
     OscillatorConfig,
 )
@@ -33,6 +38,8 @@ from qibolab._core.pulses import (
     Align,
     Custom,
     Delay,
+    Exponential,
+    Gaussian,
     GaussianSquare,
     Pulse,
     Readout,
@@ -45,6 +52,7 @@ from qibolab._core.sweeper import Parameter, Sweeper
 
 NSHOTS = 6
 TIME_CLOCK = 250.0
+FABRIC_CLOCK = 500.0
 
 
 def _integrated(call, flat, shot):
@@ -57,18 +65,20 @@ def _discriminated(call, flat, shot):
     return np.where(shot % (call + flat + 2) == 0, 1.0, -1.0)
 
 
-def _firmware_config(f_output=307.2, tproc="qick_processor", dynamic=False):
-    """Three generators and two readouts, tProc v2 by default.
+def _firmware_config(f_output=307.2, tproc="qick_processor", dynamic=False, mux=False):
+    """Four generators and two readouts, tProc v2 by default.
 
-    Dynamic readouts are configured by the tProc. The timing clock has 4 ns cycles.
+    Dynamic readouts are configured by the tProc. The timing clock has 4 ns cycles,
+    the generators 2 ns ones. With ``mux`` the probe generator (0) is multiplexed.
     """
     readout = {"ro_type": "axis_dyn_readout_v1", "avgbuf_type": "axis_avg_buffer"}
     if dynamic:
         readout["tproc_ctrl"] = 0
-    gen = {"type": "axis_signal_gen_v6", "has_mixer": True}
+    gen = {"type": "axis_signal_gen_v6", "has_mixer": True, "f_fabric": FABRIC_CLOCK}
+    probe = gen | {"type": "axis_sg_mux4_v2", "n_tones": 4} if mux else gen
     return {
         "tprocs": [{"type": tproc, "f_time": TIME_CLOCK}],
-        "gens": [gen, gen, gen],
+        "gens": [probe, gen, gen, gen],
         "readouts": [readout, readout | {"f_output": f_output}],
     }
 
@@ -153,6 +163,10 @@ def _sweepers(case, sequence):
     length = Sweeper(
         parameter=Parameter.duration, values=np.array([40, 80]), pulses=[drive]
     )
+    # not whole generator cycles
+    inexact_length = Sweeper(
+        parameter=Parameter.duration, values=np.array([40, 43, 46]), pulses=[drive]
+    )
     probe_amp = Sweeper(
         parameter=Parameter.amplitude, range=(0.1, 0.5, 0.2), pulses=[readout]
     )
@@ -164,7 +178,9 @@ def _sweepers(case, sequence):
         "hardware": ([[amplitude]], 0),
         "hardware_2d": ([[amplitude], [drive_freq]], 0),
         "delay": ([[delay], [amplitude]], 0),
-        "mixed": ([[length], [amplitude]], 1),
+        "length": ([[length], [amplitude]], 0),
+        "mixed": ([[inexact_length], [amplitude]], 1),
+        # on tProc v1 firmware
         "software": ([[probe_amp], [probe_freq]], 2),
     }[case]
 
@@ -195,7 +211,7 @@ def _expected(signal, sizes, software, options):
 
 
 @pytest.mark.parametrize(
-    "case", ["none", "hardware", "hardware_2d", "delay", "mixed", "software"]
+    "case", ["none", "hardware", "hardware_2d", "delay", "length", "mixed", "software"]
 )
 @pytest.mark.parametrize("averaging", [AveragingMode.CYCLIC, AveragingMode.SINGLESHOT])
 @pytest.mark.parametrize(
@@ -206,6 +222,8 @@ def test_results_shape(server, case, averaging, acquisition):
         _discriminated if acquisition is AcquisitionType.DISCRIMINATION else _integrated
     )
     server.signal = staticmethod(signal)
+    if case == "software":
+        server.firmware = V1
     sequence = _sequence()
     sweepers, software = _sweepers(case, sequence)
     options = _options(acquisition, averaging)
@@ -242,6 +260,7 @@ def test_hardware_sweep_of_readouts_in_several_sequences(server):
 
 def test_software_sweep_of_readout_amplitude(server):
     """Python loops change the probe of a swept readout."""
+    server.firmware = V1
     sequence = _sequence()
     sweepers, _ = _sweepers("software", sequence)
     options = _options(AcquisitionType.INTEGRATION, AveragingMode.CYCLIC)
@@ -383,11 +402,18 @@ def test_readout_frequency_relative_to_probe_lo():
     assert readout["frequency"] == pytest.approx(500)  # 6 GHz probe - 5.5 GHz LO
 
 
-def _loops(sequence, sweepers, firmware):
-    controller = _controller()
+def _loops(sequence, sweepers, firmware, channels=None, configs=None):
+    channels = channels or _controller().channels
+    gen_clocks = None if firmware is None else [g["f_fabric"] for g in firmware["gens"]]
     firmware = None if firmware is None else Firmware.from_soccfg(firmware)
     return _firmware_loops(
-        sequence, sweepers, _configs(), controller.channels, firmware, TIME_CLOCK
+        sequence,
+        sweepers,
+        configs or _configs(),
+        channels,
+        firmware,
+        TIME_CLOCK,
+        gen_clocks,
     )
 
 
@@ -401,13 +427,18 @@ def _probe_frequency():
     "firmware, loops",
     [
         (_firmware_config(dynamic=True), 1),
-        (_firmware_config(dynamic=False), 0),
+        # qibosoq runs one program per point
+        (_firmware_config(dynamic=False), 1),
+        (_firmware_config(mux=True), 0),
         (_firmware_config(tproc="axis_tproc64x32_x8", dynamic=True), 0),
         (None, 0),
     ],
 )
 def test_probe_frequency_on_hardware(firmware, loops):
-    """Only tProc v2 dynamic readouts follow a swept probe frequency."""
+    """On tProc v2, the readouts follow a swept probe frequency.
+
+    Dynamic readouts in the tProc, static ones in qibosoq, multiplexed ones not.
+    """
     sequence = _sequence()
     assert _loops(sequence, [[_probe_frequency()]], firmware) == loops
 
@@ -669,3 +700,207 @@ def test_results_of_channels_sharing_an_adc(server, monkeypatch):
 
     assert results[second.id][0] == pytest.approx(0)
     assert results[first.id][0] == pytest.approx(1)
+
+
+V1 = _firmware_config(tproc="axis_tproc64x32_x8")
+
+
+def _flux_channels():
+    return _controller().channels | {"flux": DcChannel(device="rfsoc", path="3")}
+
+
+def _flux_configs():
+    return _configs() | {"flux": DcConfig(offset=0.1)}
+
+
+def _flux_sequence(envelope=None):
+    drive = Pulse(duration=40, amplitude=0.5, envelope=Rectangular())
+    flux = Pulse(duration=60, amplitude=0.3, envelope=envelope or Rectangular())
+    return PulseSequence(
+        [
+            ("drive", drive),
+            ("flux", Delay(duration=40)),
+            ("flux", flux),
+            ("acq", Align()),
+            ("acq", _readout()),
+        ]
+    )
+
+
+def _flux_loops(sequence, sweepers, firmware):
+    return _loops(sequence, sweepers, firmware, _flux_channels(), _flux_configs())
+
+
+def _pulses(sequence):
+    return [pulse for _, pulse in sequence if isinstance(pulse, Pulse)]
+
+
+@pytest.mark.parametrize("firmware, loops", [(_firmware_config(), 1), (V1, 0)])
+def test_flux_pulses_with_hardware_sweeps(firmware, loops):
+    """tProc v2 plays flux pulses within hardware sweeps."""
+    sequence = _flux_sequence()
+    drive, _ = _pulses(sequence)
+    sweeper = Sweeper(
+        parameter=Parameter.amplitude, range=(0.1, 0.5, 0.2), pulses=[drive]
+    )
+    assert _flux_loops(sequence, [[sweeper]], firmware) == loops
+
+
+def test_flux_amplitude_on_hardware():
+    sequence = _flux_sequence()
+    _, flux = _pulses(sequence)
+    sweeper = Sweeper(
+        parameter=Parameter.amplitude, range=(0.1, 0.5, 0.2), pulses=[flux]
+    )
+    channels = _flux_channels()
+
+    assert _flux_loops(sequence, [[sweeper]], _firmware_config()) == 1
+    converted = convert(
+        [convert_units_sweeper(sweeper, channels, _flux_configs())], sequence, channels
+    )
+    assert converted.parameters == [rfsoc.Parameter.AMPLITUDE]
+    assert converted.indexes == [1]
+
+
+def _offset():
+    return Sweeper(parameter=Parameter.offset, range=(0, 0.3, 0.1), channels=["flux"])
+
+
+@pytest.mark.parametrize("firmware, loops", [(_firmware_config(), 1), (V1, 0)])
+def test_offset_with_other_parameters(firmware, loops):
+    """tProc v1 qibosoq cannot sweep a bias together with other parameters."""
+    sequence = _sequence()
+    drive, _, _ = (pulse for _, pulse in sequence)
+    amplitude = Sweeper(
+        parameter=Parameter.amplitude, range=(0.1, 0.4, 0.1), pulses=[drive]
+    )
+    assert _flux_loops(sequence, [[_offset(), amplitude]], firmware) == loops
+
+
+@pytest.mark.parametrize("firmware, loops", [(_firmware_config(), 1), (V1, 0)])
+def test_offset_with_flux_pulses(firmware, loops):
+    assert _flux_loops(_flux_sequence(), [[_offset()]], firmware) == loops
+
+
+@pytest.mark.parametrize("firmware, loops", [(_firmware_config(), 1), (V1, 0)])
+def test_pulses_sharing_a_generator(firmware, loops):
+    """tProc v2 registers each pulse by name, so several share a generator."""
+    sequence = _ramsey(Delay(duration=100))
+    first, *_ = _pulses(sequence)
+    sweeper = Sweeper(
+        parameter=Parameter.amplitude, range=(0.1, 0.5, 0.2), pulses=[first]
+    )
+    assert _loops(sequence, [[sweeper]], firmware) == loops
+
+
+def test_multiplexed_readouts_run_in_python():
+    """qibosoq does not sweep the tones of a multiplexed generator."""
+    first, second = _readout(), _readout()
+    channels = _controller().channels | {
+        "acq2": AcquisitionChannel(device="rfsoc", path="0", probe="probe")
+    }
+    configs = _configs() | {"acq2": _configs()["acq"]}
+    sequence = PulseSequence([("acq", first), ("acq2", second)])
+    sweeper = Sweeper(
+        parameter=Parameter.amplitude, range=(0.1, 0.5, 0.2), pulses=[first]
+    )
+    loops = _loops(sequence, [[sweeper]], _firmware_config(mux=True), channels, configs)
+    assert loops == 0
+
+
+def _duration(pulse, values):
+    return Sweeper(
+        parameter=Parameter.duration, values=np.array(values), pulses=[pulse]
+    )
+
+
+@pytest.mark.parametrize(
+    "firmware, loops", [(_firmware_config(), 1), (V1, 0), (None, 0)]
+)
+def test_pulse_duration_on_hardware(firmware, loops):
+    sequence = _ramsey(Delay(duration=100))
+    first, _ = _pulses(sequence)
+    # 20 ns steps: 10 generator cycles, and 5 timing cycles for the moved pulse
+    sweeper = _duration(first, [20, 40, 60, 80])
+    assert _loops(sequence, [[sweeper]], firmware) == loops
+
+
+def test_pulse_duration_moves_the_next_elements():
+    """The duration and the starts of the moved elements are swept together."""
+    sequence = _ramsey(Delay(duration=100))
+    first, _ = _pulses(sequence)
+    sweeper = _duration(first, [20, 40, 60, 80])
+    channels = _controller().channels
+
+    converted = convert(
+        [convert_units_sweeper(sweeper, channels, _configs())], sequence, channels
+    )
+
+    # the second pulse starts the duration + 100 ns after the first one
+    assert converted.parameters == [rfsoc.Parameter.DURATION, rfsoc.Parameter.DELAY]
+    assert converted.indexes == [0, 1]
+    np.testing.assert_allclose(converted.starts, [0.02, 0.12])
+    np.testing.assert_allclose(converted.stops, [0.08, 0.18])
+    assert converted.expts == 4
+
+
+def test_duration_of_the_last_pulse():
+    """A duration moving no element is swept alone."""
+    drive = Pulse(duration=40, amplitude=0.5, envelope=Rectangular())
+    sequence = PulseSequence([("acq", _readout()), ("drive", drive)])
+    sweeper = _duration(drive, [20, 30, 40])
+    channels = _controller().channels
+
+    assert _loops(sequence, [[sweeper]], _firmware_config()) == 1
+    converted = convert(
+        [convert_units_sweeper(sweeper, channels, _configs())], sequence, channels
+    )
+    assert converted.parameters == [rfsoc.Parameter.DURATION]
+    # sent first, since it ends first
+    assert converted.indexes == [0]
+
+
+def test_inexact_duration_steps_run_in_python(caplog):
+    """qick truncates the duration step to whole generator cycles (2 ns here)."""
+    drive = Pulse(duration=40, amplitude=0.5, envelope=Rectangular())
+    sequence = PulseSequence([("acq", _readout()), ("drive", drive)])
+    sweeper = _duration(drive, [20, 23, 26, 29])
+
+    assert _loops(sequence, [[sweeper]], _firmware_config()) == 0
+    assert "duration" in caplog.text and "2.0000 ns or 4.0000 ns" in caplog.text
+
+
+def test_shaped_duration_any_step():
+    """qibosoq unrolls the durations of shaped pulses, one program per point."""
+    drive = Pulse(duration=40, amplitude=0.5, envelope=Gaussian(rel_sigma=0.2))
+    sequence = PulseSequence([("drive", drive), ("acq", Align()), ("acq", _readout())])
+    sweeper = _duration(drive, [20, 23, 26, 29])
+    # the readout moves by 3 ns steps, not whole timing cycles
+    assert _loops(sequence, [[sweeper]], _firmware_config()) == 0
+
+    sequence = PulseSequence([("acq", _readout()), ("drive", drive)])
+    assert _loops(sequence, [[sweeper]], _firmware_config()) == 1
+
+
+def test_flux_duration_on_hardware():
+    sequence = _flux_sequence(Exponential(tau=0.1, upsilon=0.5, g=0.1))
+    _, flux = _pulses(sequence)
+    # the readout, aligned after the flux pulse, moves by 20 ns steps
+    sweeper = _duration(flux, [40, 60, 80])
+    assert _flux_loops(sequence, [[sweeper]], _firmware_config()) == 1
+
+
+def test_readout_duration_runs_in_python():
+    readout = _readout()
+    sequence = PulseSequence([("acq", readout)])
+    sweeper = _duration(readout, [100, 200, 300])
+    assert _loops(sequence, [[sweeper]], _firmware_config()) == 0
+
+
+def test_one_duration_or_delay_sweep_on_hardware():
+    """qibosoq sets the start of the moved elements, one sweep at a time."""
+    wait = Delay(duration=100)
+    sequence = _ramsey(wait)
+    first, _ = _pulses(sequence)
+    sweepers = [[_duration(first, [20, 40])], [_duration(wait, [0, 40])]]
+    assert _loops(sequence, sweepers, _firmware_config()) == 1

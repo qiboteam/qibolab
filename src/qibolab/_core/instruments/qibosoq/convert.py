@@ -29,6 +29,7 @@ from qibolab._core.pulses.pulse import (
     Acquisition,
     Align,
     Delay,
+    Pulse,
     PulseId,
     PulseLike,
     Readout,
@@ -187,23 +188,26 @@ def sent_sequence(
     return elements
 
 
-def delay_sweep_starts(
+def duration_sweep_starts(
     parsweep: list[Sweeper], sequence: PulseSequence
 ) -> dict[int, tuple[float, float]] | None:
-    """Relative starts (ns) of the sent elements moved by a sweep of delays.
+    """Relative starts (ns) of the sent elements moved by a sweep of durations.
 
-    qibosoq sweeps the relative start of an element linearly, so the sweep is
-    convertible only if, at every point, the order of the elements is unchanged
-    and the relative starts are the linear interpolation of the first and last
-    point. Returns the first and last relative start of each moved element (by
-    index in the sent sequence), or None if the sweep is not convertible.
+    The swept durations are of delays or pulses (not readouts). qibosoq sweeps
+    the relative start of an element linearly, so the sweep is convertible only
+    if, at every point, the order of the elements is unchanged and the relative
+    starts are the linear interpolation of the first and last point. Returns the
+    first and last relative start of each moved element (by index in the sent
+    sequence), or None if the sweep is not convertible. A sweep of delays must
+    move an element, the duration of a pulse may move none.
     """
     delays = [s for s in parsweep if s.parameter is Parameter.duration]
     if not delays or any(
-        s.pulses is None or not all(isinstance(p, Delay) for p in s.pulses)
+        s.pulses is None or not all(isinstance(p, (Delay, Pulse)) for p in s.pulses)
         for s in delays
     ):
         return None
+    only_delays = all(isinstance(p, Delay) for s in delays for p in s.pulses or [])
 
     def timing(values):
         durations = {p.id: v for s, v in zip(delays, values) for p in s.pulses}
@@ -227,7 +231,7 @@ def delay_sweep_starts(
         if point_ids != ids or not np.allclose(starts, expected):
             return None
     moved = np.flatnonzero(~np.isclose(first, last))
-    if len(moved) == 0:
+    if len(moved) == 0 and only_delays:
         return None
     return {int(idx): (float(first[idx]), float(last[idx])) for idx in moved}
 
@@ -484,13 +488,22 @@ def _(
 
         elif sweeper.parameter is Parameter.duration:
             if delay_starts is not None:
-                continue  # parallel delays are converted together
-            delay_starts = delay_sweep_starts(sweeperlist, sequence)
+                continue  # parallel durations are converted together
+            delay_starts = duration_sweep_starts(sweeperlist, sequence)
             if delay_starts is None:
                 raise RuntimeError(
-                    "Only delay sweepers moving the next elements linearly are "
+                    "Only duration sweepers moving the next elements linearly are "
                     "convertible."
                 )
+            for duration in sweeperlist:
+                if duration.parameter is not Parameter.duration:
+                    continue
+                for pulse in duration.pulses:
+                    if isinstance(pulse, Pulse) and pulse.id in pulse_ids:
+                        parameters.append(rfsoc.Parameter.DURATION)
+                        indexes.append(get_index(pulse_sequence, pulse))
+                        starts.append(duration.values[0] * nano / micro)
+                        stops.append(duration.values[-1] * nano / micro)
             # the swept value is the start of the moved element, from the previous one
             for idx, (first, last) in delay_starts.items():
                 parameters.append(rfsoc.Parameter.DELAY)
