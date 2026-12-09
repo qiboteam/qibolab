@@ -109,11 +109,7 @@ class TwoQubitNatives(NativeContainer):
     CNOT: Annotated[Native | None, {"symmetric": False}] = None
     iSWAP: Annotated[Native | None, {"symmetric": True}] = None
 
-    @property
-    def symmetric(self):
-        """Check if the defined two-qubit gates are symmetric between target
-        and control qubits."""
-        return all(
-            info.metadata[0]["symmetric"] or getattr(self, fld) is None
-            for fld, info in type(self).model_fields.items()
-        )
+    @classmethod
+    def symmetric(cls, gate: str) -> bool:
+        """Whether ``gate`` is symmetric under exchange of its two qubits."""
+        return cls.model_fields[gate].metadata[0]["symmetric"]

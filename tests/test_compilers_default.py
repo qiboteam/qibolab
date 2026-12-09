@@ -126,12 +126,12 @@ def test_cz_to_sequence():
     platform = create_platform("dummy")
     natives = platform.natives
 
-    circuit = Circuit(2, wire_names=[1, 2])
-    circuit.add(gates.CZ(0, 1))
-
-    sequence = compile_circuit(circuit, platform)
-    test_sequence = natives.two_qubit[(2, 1)].CZ.create_sequence()
-    assert sequence == test_sequence
+    test_sequence = natives.two_qubit[(1, 2)].CZ.create_sequence()
+    # a symmetric gate compiles to the same native in both orders
+    for pair in [(0, 1), (1, 0)]:
+        circuit = Circuit(2, wire_names=[1, 2])
+        circuit.add(gates.CZ(*pair))
+        assert compile_circuit(circuit, platform) == test_sequence
 
 
 def test_iswap_to_sequence():
@@ -142,7 +142,7 @@ def test_iswap_to_sequence():
     circuit.add(gates.iSWAP(1, 2))
 
     sequence = compile_circuit(circuit, platform)
-    test_sequence = natives.two_qubit[(2, 1)].iSWAP.create_sequence()
+    test_sequence = natives.two_qubit[(1, 2)].iSWAP.create_sequence()
     assert sequence == test_sequence
 
 
@@ -174,6 +174,16 @@ def test_cnot_to_sequence():
     sequence = compile_circuit(circuit, platform)
     test_sequence = natives.two_qubit[(2, 3)].CNOT.create_sequence()
     assert sequence == test_sequence
+
+
+def test_undefined_pair_to_sequence():
+    """A CNOT in an undefined direction has no native."""
+    platform = create_platform("dummy")
+    circuit = Circuit(2, wire_names=[2, 3])
+    circuit.add(gates.CNOT(1, 0))
+
+    with pytest.raises(KeyError, match="No two-qubit gates"):
+        compile_circuit(circuit, platform)
 
 
 def test_add_measurement_to_sequence(platform: Platform):

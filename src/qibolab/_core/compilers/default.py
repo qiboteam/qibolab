@@ -8,7 +8,9 @@ import math
 import numpy as np
 from qibo.gates import Align, Gate
 
-from ..native import SingleQubitNatives, TwoQubitNatives
+from ..identifier import QubitPairId
+from ..native import SingleQubitNatives
+from ..parameters import TwoQubitContainer
 from ..pulses import Delay, VirtualZ
 from ..qubits import Qubit
 from ..sequence import PulseSequence
@@ -43,23 +45,39 @@ def gpi_rule(gate: Gate, natives: SingleQubitNatives) -> PulseSequence:
     return natives.R(theta=np.pi, phi=gate.parameters[0])
 
 
-def cz_rule(gate: Gate, natives: TwoQubitNatives) -> PulseSequence:
+def _two_qubit_native(
+    two_qubit: TwoQubitContainer, pair: QubitPairId, gate: str
+) -> PulseSequence:
+    """Sequence of the native ``gate`` acting on ``pair``."""
+    natives = two_qubit.get(two_qubit.key(pair, gate))
+    if natives is None:
+        raise KeyError(f"No two-qubit gates are defined for qubits {pair}.")
+    return natives.ensure(gate).create_sequence()
+
+
+def cz_rule(
+    gate: Gate, two_qubit: TwoQubitContainer, pair: QubitPairId
+) -> PulseSequence:
     """CZ applied as defined in the platform runcard.
 
     Applying the CZ gate may involve sending pulses on qubits that the
     gate is not directly acting on.
     """
-    return natives.ensure("CZ").create_sequence()
+    return _two_qubit_native(two_qubit, pair, "CZ")
 
 
-def iswap_rule(gate: Gate, natives: TwoQubitNatives) -> PulseSequence:
+def iswap_rule(
+    gate: Gate, two_qubit: TwoQubitContainer, pair: QubitPairId
+) -> PulseSequence:
     """iSWAP applied as defined in the platform runcard."""
-    return natives.ensure("iSWAP").create_sequence()
+    return _two_qubit_native(two_qubit, pair, "iSWAP")
 
 
-def cnot_rule(gate: Gate, natives: TwoQubitNatives) -> PulseSequence:
+def cnot_rule(
+    gate: Gate, two_qubit: TwoQubitContainer, pair: QubitPairId
+) -> PulseSequence:
     """CNOT applied as defined in the platform runcard."""
-    return natives.ensure("CNOT").create_sequence()
+    return _two_qubit_native(two_qubit, pair, "CNOT")
 
 
 def measurement_rule(gate: Gate, natives: list[SingleQubitNatives]) -> PulseSequence:

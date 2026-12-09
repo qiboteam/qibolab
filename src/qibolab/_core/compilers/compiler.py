@@ -108,8 +108,7 @@ class Compiler:
         if len(gate.qubits) == 2:
             pair = tuple(platform.qubit(q)[0] for q in qubits_ids)
             assert len(pair) == 2
-            nativegate = natives.two_qubit[pair]
-            return rule(gate, nativegate)
+            return rule(gate, natives.two_qubit, pair)
 
         raise NotImplementedError(f"{type(gate)} is not a native gate.")
 
