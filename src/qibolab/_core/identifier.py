@@ -57,15 +57,5 @@ QubitPairId = Annotated[
 """Two-qubit active interaction identifier."""
 
 
-def canonical(pair: QubitPairId) -> QubitPairId:
-    """Canonical order of a qubit pair, under which symmetric gates are stored.
-
-    Integer ids come first, in numerical order, then string ids, in lexicographic
-    order.
-    """
-    a, b = sorted(pair, key=lambda q: (isinstance(q, str), q))
-    return a, b
-
-
 Result = npt.NDArray[np.float64]
 """An array of results returned by instruments."""

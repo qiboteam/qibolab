@@ -1,6 +1,9 @@
-from typing import Annotated
+import warnings
+from typing import Any
 
 import numpy as np
+from pydantic import GetCoreSchemaHandler
+from pydantic_core import core_schema
 
 from .pulses import Pulse
 from .sequence import PulseSequence
@@ -101,15 +104,35 @@ class SingleQubitNatives(NativeContainer):
         return rotation(self.RX(), theta, phi)
 
 
-class TwoQubitNatives(NativeContainer):
-    """Container with the native two-qubit gates acting on a specific pair of
-    qubits."""
+_LEGACY_TWO_QUBIT = ("CZ", "CNOT", "iSWAP")
 
-    CZ: Annotated[Native | None, {"symmetric": True}] = None
-    CNOT: Annotated[Native | None, {"symmetric": False}] = None
-    iSWAP: Annotated[Native | None, {"symmetric": True}] = None
 
+class TwoQubitNatives(dict[str, Native]):
+    """Native gates acting on a pair of qubits, by label.
+
+    Labels are free: qibolab gives them no meaning, only the compiler rules do
+    (e.g. :func:`qibolab._core.compilers.default.cz_rule` plays ``"CZ"``).
+    """
+
+    # shortcut: a subclass instead of a plain ``dict[str, Native]`` only to provide the
+    # legacy attribute access below. pydantic cannot validate a dict subclass on its
+    # own, so this hook validates a plain dict and wraps it. Remove the class, the hook
+    # and the attribute access together.
     @classmethod
-    def symmetric(cls, gate: str) -> bool:
-        """Whether ``gate`` is symmetric under exchange of its two qubits."""
-        return cls.model_fields[gate].metadata[0]["symmetric"]
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            cls, handler(dict[str, Native])
+        )
+
+    def __getattr__(self, name: str) -> Native | None:
+        # shortcut: legacy attribute access, remove once callers use ``natives["CZ"]``
+        if name in _LEGACY_TWO_QUBIT:
+            warnings.warn(
+                f"`natives.{name}` is deprecated, use `natives.get({name!r})`.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            return self.get(name)
+        raise AttributeError(name)

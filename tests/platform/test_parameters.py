@@ -40,8 +40,8 @@ def test_parameters_initialization():
         assert f"coupler_{c}/flux" in parameters.configs
         assert c in parameters.native_gates.coupler
 
-    # pairs are only declared, in canonical order
-    assert parameters.native_gates.two_qubit == {(0, 2): TwoQubitNatives()}
+    # pairs are only declared, as given
+    assert parameters.native_gates.two_qubit == {(2, 0): TwoQubitNatives()}
     sequence = parameters.native_gates.single_qubit[0].RX
     assert sequence[0][0] == "0/drive"
     assert isinstance(sequence[0][1], Pulse)
@@ -54,16 +54,8 @@ def test_parameters_initialization():
     assert isinstance(parameters.configs["lo/come"], OscillatorConfig)
 
 
-def test_parameters_initialization_pairs():
-    """Both orders of a pair declare the same canonical pair."""
-    parameters = initialize_parameters(
-        hardware=create_dummy_hardware(), pairs=["0-2", "2-0"]
-    )
-    assert parameters.native_gates.two_qubit == {(0, 2): TwoQubitNatives()}
-
-
 def test_parameters_initialization_two_qubit_natives():
-    """Two-qubit gates are not initialized."""
+    """Only single-qubit gates are initialized."""
     with pytest.raises(ValueError, match="not initialized"):
         initialize_parameters(hardware=create_dummy_hardware(), natives=["RX", "CZ"])
 

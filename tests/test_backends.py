@@ -71,7 +71,7 @@ def test_natives_no_cz_cnot():
 
     for gate in ["CZ", "CNOT"]:
         for p in platform.pairs:
-            platform.natives.two_qubit[p].__dict__[gate] = None
+            platform.natives.two_qubit[p].pop(gate, None)
         assert gate not in set(backend.natives)
 
 

@@ -1,41 +1,37 @@
 from typing import Literal
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from qibolab._core.components.configs import Config
-from qibolab._core.identifier import canonical
 from qibolab._core.native import Native, TwoQubitNatives
-from qibolab._core.parameters import ConfigKinds, Parameters, TwoQubitContainer
+from qibolab._core.parameters import ConfigKinds, NativeGates, Parameters
 from qibolab._core.platform.load import create_platform
 from qibolab._core.pulses.pulse import Pulse
 
 
-def test_canonical():
-    assert canonical((2, 0)) == (0, 2)
-    assert canonical((0, 2)) == (0, 2)
-    assert canonical(("q1", 0)) == (0, "q1")
-    assert canonical(("b", "a")) == ("a", "b")
-
-
-def test_two_qubit_container():
-    """Symmetric gates are stored under the canonical pair, the others in their
-    direction."""
-    assert TwoQubitContainer.key((1, 0), "CZ") == (0, 1)
-    assert TwoQubitContainer.key((0, 1), "CZ") == (0, 1)
-    assert TwoQubitContainer.key((1, 0), "CNOT") == (1, 0)
-
-
-def test_symmetric_gate_canonical_pair():
-    """Symmetric gates must be stored under the canonical pair."""
-    with pytest.raises(ValidationError, match="canonical"):
-        TypeAdapter(TwoQubitContainer).validate_python(
-            {(1, 0): TwoQubitNatives(CZ=Native())}
-        )
-    # asymmetric gates are stored in their direction
-    TypeAdapter(TwoQubitContainer).validate_python(
-        {(1, 0): TwoQubitNatives(CNOT=Native())}
+def test_two_qubit_natives_labels():
+    """Two-qubit natives take any label, in any pair order, and no null gates."""
+    natives = NativeGates.model_validate(
+        {"two_qubit": {"1-0": {"CZ": [], "my-gate": []}}}
     )
+    assert natives.two_qubit == {(1, 0): {"CZ": Native(), "my-gate": Native()}}
+    assert isinstance(natives.two_qubit[(1, 0)], TwoQubitNatives)
+    assert natives.model_dump()["two_qubit"] == {"1-0": {"CZ": [], "my-gate": []}}
+
+    with pytest.raises(ValidationError):
+        NativeGates.model_validate({"two_qubit": {"0-1": {"CNOT": None}}})
+
+
+def test_two_qubit_natives_legacy_attributes():
+    """Legacy attribute access to CZ, CNOT and iSWAP warns of its deprecation."""
+    natives = TwoQubitNatives(CZ=Native())
+    with pytest.deprecated_call():
+        assert natives.CZ == Native()
+    with pytest.deprecated_call():
+        assert natives.CNOT is None
+    with pytest.raises(AttributeError):
+        _ = natives.Cz
 
 
 class DummyConfig(Config):

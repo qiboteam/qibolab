@@ -247,7 +247,6 @@
         "coupler": {},
         "two_qubit": {
             "0-1": {
-                "CZ": null,
                 "CNOT": [
                     [
                         "0/drive",
@@ -406,8 +405,7 @@
                             "duration": 20.0
                         }
                     ]
-                ],
-                "iSWAP": null
+                ]
             }
         }
     }

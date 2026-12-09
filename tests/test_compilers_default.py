@@ -7,7 +7,7 @@ from qibo.models import Circuit
 from qibolab import create_platform
 from qibolab._core.compilers import Compiler
 from qibolab._core.identifier import ChannelId
-from qibolab._core.native import Native, TwoQubitNatives
+from qibolab._core.native import MissingNative, Native, TwoQubitNatives
 from qibolab._core.platform import Platform
 from qibolab._core.pulses import Delay, Pulse
 from qibolab._core.pulses.envelope import Rectangular
@@ -126,7 +126,7 @@ def test_cz_to_sequence():
     platform = create_platform("dummy")
     natives = platform.natives
 
-    test_sequence = natives.two_qubit[(1, 2)].CZ.create_sequence()
+    test_sequence = natives.two_qubit[(1, 2)]["CZ"].create_sequence()
     # a symmetric gate compiles to the same native in both orders
     for pair in [(0, 1), (1, 0)]:
         circuit = Circuit(2, wire_names=[1, 2])
@@ -142,7 +142,7 @@ def test_iswap_to_sequence():
     circuit.add(gates.iSWAP(1, 2))
 
     sequence = compile_circuit(circuit, platform)
-    test_sequence = natives.two_qubit[(1, 2)].iSWAP.create_sequence()
+    test_sequence = natives.two_qubit[(1, 2)]["iSWAP"].create_sequence()
     assert sequence == test_sequence
 
 
@@ -172,17 +172,38 @@ def test_cnot_to_sequence():
     circuit.add(gates.CNOT(0, 1))
 
     sequence = compile_circuit(circuit, platform)
-    test_sequence = natives.two_qubit[(2, 3)].CNOT.create_sequence()
+    test_sequence = natives.two_qubit[(2, 3)]["CNOT"].create_sequence()
     assert sequence == test_sequence
 
 
-def test_undefined_pair_to_sequence():
-    """A CNOT in an undefined direction has no native."""
+def test_cz_on_pair_with_cnot_to_sequence():
+    """A reversed CZ is found on a pair that also defines a CNOT."""
+    platform = create_platform("dummy")
+    circuit = Circuit(2, wire_names=[2, 3])
+    circuit.add(gates.CZ(1, 0))
+
+    test_sequence = platform.natives.two_qubit[(2, 3)]["CZ"].create_sequence()
+    assert compile_circuit(circuit, platform) == test_sequence
+
+
+def test_cnot_undefined_direction_to_sequence():
+    """A CNOT is only played in the direction it is defined for."""
     platform = create_platform("dummy")
     circuit = Circuit(2, wire_names=[2, 3])
     circuit.add(gates.CNOT(1, 0))
 
-    with pytest.raises(KeyError, match="No two-qubit gates"):
+    with pytest.raises(MissingNative, match="CNOT"):
+        compile_circuit(circuit, platform)
+
+
+def test_cz_defined_in_both_orders_to_sequence():
+    """A symmetric gate defined for both orders of a pair is ambiguous."""
+    platform = create_platform("dummy")
+    platform.natives.two_qubit[(2, 1)] = TwoQubitNatives(CZ=Native())
+    circuit = Circuit(2, wire_names=[1, 2])
+    circuit.add(gates.CZ(0, 1))
+
+    with pytest.raises(ValueError, match="both"):
         compile_circuit(circuit, platform)
 
 
@@ -267,8 +288,7 @@ def test_inactive_qubits(platform: Platform, joint: bool):
     natives = platform.natives.two_qubit[(main, coupled)] = TwoQubitNatives(
         CZ=Native([])
     )
-    assert natives.CZ is not None
-    natives.CZ.clear()
+    natives["CZ"].clear()
     sequence = compile_circuit(circuit, platform)
 
     qm = platform.qubit(main)[1]
@@ -284,7 +304,7 @@ def test_inactive_qubits(platform: Platform, joint: bool):
     mflux = qubits[main].flux
     cdrive = qubits[coupled].drive
     duration = 200
-    natives.CZ.extend(
+    natives["CZ"].extend(
         PulseSequence.load(
             [
                 (

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from qibolab._core.native import Native, SingleQubitNatives, TwoQubitNatives, rotation
+from qibolab._core.native import Native, SingleQubitNatives, rotation
 from qibolab._core.pulses import Drag, Gaussian, Pulse, Rectangular
 from qibolab._core.sequence import PulseSequence
 
@@ -100,12 +100,6 @@ def test_rotation_rx90(amplitude, theta):
     else:
         assert len(rx90_seq) == 1
         assert pulse_rx90.amplitude == 2 * pulse_rx.amplitude
-
-
-def test_two_qubit_natives_symmetric():
-    assert TwoQubitNatives.symmetric("CZ")
-    assert TwoQubitNatives.symmetric("iSWAP")
-    assert not TwoQubitNatives.symmetric("CNOT")
 
 
 def test_single_qubit_natives_r_uuid_uniqueness():
