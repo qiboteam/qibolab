@@ -70,8 +70,9 @@ def cz_rule(
 ) -> PulseSequence:
     """CZ applied as defined in the platform runcard.
 
-    Applying the CZ gate may involve sending pulses on qubits that the
-    gate is not directly acting on.
+    The CZ is symmetric, so it may be defined for either order of the pair, but only for
+    one. Applying the CZ gate may involve sending pulses on qubits that the gate is not
+    directly acting on.
     """
     return _two_qubit_native(two_qubit, pair, "CZ", symmetric=True)
 
@@ -79,7 +80,11 @@ def cz_rule(
 def iswap_rule(
     gate: Gate, two_qubit: dict[QubitPairId, TwoQubitNatives], pair: QubitPairId
 ) -> PulseSequence:
-    """iSWAP applied as defined in the platform runcard."""
+    """iSWAP applied as defined in the platform runcard.
+
+    The iSWAP is symmetric, so it may be defined for either order of the pair, but only
+    for one.
+    """
     return _two_qubit_native(two_qubit, pair, "iSWAP", symmetric=True)
 
 
