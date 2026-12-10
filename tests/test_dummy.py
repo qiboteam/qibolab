@@ -37,7 +37,7 @@ def test_dummy_execute_pulse_sequence_couplers():
     sequence = PulseSequence()
 
     natives = platform.natives
-    cz = natives.two_qubit[(1, 2)]["CZ"]()
+    cz = natives.two_qubit[(1, 2)]["CZ"].create_sequence()
 
     sequence.concatenate(cz)
     sequence.append((platform.qubits[0].probe, Delay(duration=40)))

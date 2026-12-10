@@ -125,7 +125,7 @@ def test_cnot_sequence(platform: Platform, setup: str):
     if setup == "X":
         seq += q0.RX()
 
-    seq = pair["CNOT"]()
+    seq = pair["CNOT"].create_sequence()
     seq |= q0.MZ() + q1.MZ()
     target_handle = list(seq.channel(platform.qubits[1].acquisition))[-1].id
     res = platform.execute([seq], nshots=1e4)
@@ -153,7 +153,7 @@ def test_cz_sequence(
     seq = PulseSequence()
     seq += q0.R(theta=np.pi / 2, phi=np.pi / 2)
     seq += q1.R(theta=np.pi / 2, phi=np.pi / 2)
-    seq |= pair["CZ"]()
+    seq |= pair["CZ"].create_sequence()
     seq |= q0.RX() + q1.R(theta=np.pi / 2, phi=np.pi / 2)
     seq |= q0.MZ() + q1.MZ()
     control_handle = list(seq.channel(platform.qubits[0].acquisition))[-1].id
@@ -177,7 +177,7 @@ def test_iswap_sequence(
 
     seq = PulseSequence()
     seq += q0.RX()
-    seq |= pair["iSWAP"]()
+    seq |= pair["iSWAP"].create_sequence()
     seq |= q0.MZ() + q1.MZ()
     control_handle = list(seq.channel(platform.qubits[0].acquisition))[-1].id
     target_handle = list(seq.channel(platform.qubits[1].acquisition))[-1].id

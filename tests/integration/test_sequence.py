@@ -20,11 +20,11 @@ def test_sequence_creation():
 
     seq = (
         q1.RX()
-        | p12["CZ"]()
+        | p12["CZ"].create_sequence()
         | [(ch1.drive, Delay(duration=6.5))]
         | q2.RX()
         | q0.RX12()
-        | p02["CZ"]()
+        | p02["CZ"].create_sequence()
     )
     for q in range(3):
         seq |= single[q].MZ()
