@@ -122,8 +122,10 @@ class TwoQubitNatives(dict[str, Native]):
     def __get_pydantic_core_schema__(
         cls, source: Any, handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
+        # ``null`` entries, written by older platforms, are dropped
         return core_schema.no_info_after_validator_function(
-            cls, handler(dict[str, Native])
+            lambda d: cls({k: v for k, v in d.items() if v is not None}),
+            handler(dict[str, Native | None]),
         )
 
     def __getattr__(self, name: str) -> Native | None:
