@@ -113,6 +113,12 @@ def test_update_configs(platform):
     with pytest.raises(ValueError, match="unknown component"):
         update_configs(configs, [{"non existent": {"property": 1.0}}])
 
+    # unknown fields and invalid values are rejected
+    with pytest.raises(ValueError):
+        update_configs(configs, [{pump_name: {"offset": 0.0}}])
+    with pytest.raises(ValueError):
+        update_configs(configs, [{drive_name: {"frequency": "high"}}])
+
 
 def test_dump_parameters(platform: Platform, tmp_path: Path):
     (tmp_path / PARAMETERS).write_text(platform.parameters.model_dump_json())
