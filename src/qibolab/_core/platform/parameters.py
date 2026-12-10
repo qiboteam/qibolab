@@ -1,5 +1,7 @@
 import os
 
+from pydantic import TypeAdapter
+
 from ..components import (
     AcquisitionChannel,
     AcquisitionConfig,
@@ -12,11 +14,11 @@ from ..components import (
     MixerOffsetConfig,
     OscillatorConfig,
 )
-from ..identifier import ChannelId
-from ..native import Native, NativeContainer, SingleQubitNatives, TwoQubitNatives
+from ..identifier import ChannelId, QubitPairId
+from ..native import Native, SingleQubitNatives, TwoQubitNatives
 from ..parameters import NativeGates, Parameters, Settings
 from ..pulses import Acquisition, Pulse, Readout, Rectangular
-from ..qubits import Qubit, QubitMap
+from ..qubits import Qubit
 from .components import Hardware
 from .load import _evaluate_path, load_hardware
 from .platform import PARAMETERS
@@ -26,13 +28,13 @@ __all__ = ["initialize_parameters"]
 
 def _gate_channel(qubit: Qubit, gate: str) -> ChannelId | None:
     """Default channel that a native gate plays on."""
-    if gate in ("RX", "RX90", "CNOT"):
+    if gate in ("RX", "RX90"):
         return qubit.drive
     if gate == "RX12":
         return qubit.drive_extra[(1, 2)]
     if gate == "MZ":
         return qubit.acquisition
-    if gate in ("CP", "CZ", "iSWAP"):
+    if gate == "CP":
         return qubit.flux
 
 
@@ -49,26 +51,12 @@ def _gate_sequence(qubit: Qubit, gate: str) -> Native:
     )
 
 
-def _pair_to_qubit(pair: str, qubits: QubitMap) -> Qubit:
-    """Get first qubit of a pair given in ``{q0}-{q1}`` format."""
-    q = next(iter(pair.split("-")))
-    try:
-        return qubits[q]
-    except KeyError:
-        return qubits[int(q)]
-
-
-def _native_builder(cls, qubit: Qubit, natives: set[str]) -> NativeContainer:
-    """Build default native gates for a given qubit or pair.
-
-    In case of pair, ``qubit`` is assumed to be the first qubit of the pair,
-    and a default pulse is added on that qubit, because at this stage we don't
-    know which qubit is the high frequency one.
-    """
-    return cls(
+def _native_builder(qubit: Qubit, natives: set[str]) -> SingleQubitNatives:
+    """Build default native gates for a given qubit."""
+    return SingleQubitNatives(
         **{
             gate: _gate_sequence(qubit, gate)
-            for gate in cls.model_fields.keys() & natives
+            for gate in SingleQubitNatives.model_fields.keys() & natives
         }
     )
 
@@ -96,6 +84,13 @@ def initialize_parameters(
 ) -> Parameters:
     """Generates default ``Parameters`` for a given hardware configuration."""
     natives = set(natives if natives is not None else ())
+    unknown = natives - SingleQubitNatives.model_fields.keys()
+    if unknown:
+        raise ValueError(
+            f"Natives {sorted(unknown)} are not single-qubit gates. Two-qubit gates are"
+            " not initialized: declare the pairs with `pairs`, and create the gates by"
+            " calibration."
+        )
     configs = {}
     for instrument in hardware.instruments.values():
         if hasattr(instrument, "channels"):
@@ -103,17 +98,14 @@ def initialize_parameters(
                 configs |= _channel_config(id, channel)
 
     single_qubit = {
-        q: _native_builder(SingleQubitNatives, qubit, natives - {"CP"})
+        q: _native_builder(qubit, natives - {"CP"})
         for q, qubit in hardware.qubits.items()
     }
     coupler = {
-        q: _native_builder(SingleQubitNatives, qubit, {"CP"})
-        for q, qubit in hardware.couplers.items()
+        q: _native_builder(qubit, {"CP"}) for q, qubit in hardware.couplers.items()
     }
     two_qubit = {
-        pair: _native_builder(
-            TwoQubitNatives, _pair_to_qubit(pair, hardware.qubits), natives
-        )
+        TypeAdapter(QubitPairId).validate_python(pair): TwoQubitNatives()
         for pair in (pairs if pairs is not None else ())
     }
 

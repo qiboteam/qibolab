@@ -24,6 +24,13 @@ from .default import (
 Rule = Callable[..., PulseSequence]
 """Compiler rule."""
 
+TWO_QUBIT_RULES: dict[type[gates.Gate], Rule] = {
+    gates.CZ: cz_rule,
+    gates.iSWAP: iswap_rule,
+    gates.CNOT: cnot_rule,
+}
+"""Default rules playing the two-qubit native labeled with the gate name."""
+
 
 @dataclass
 class Compiler:
@@ -45,14 +52,12 @@ class Compiler:
                 gates.I: identity_rule,
                 gates.Z: z_rule,
                 gates.RZ: rz_rule,
-                gates.CZ: cz_rule,
-                gates.iSWAP: iswap_rule,
-                gates.CNOT: cnot_rule,
                 gates.GPI2: gpi2_rule,
                 gates.GPI: gpi_rule,
                 gates.M: measurement_rule,
                 gates.Align: align_rule,
             }
+            | TWO_QUBIT_RULES
         )
 
     def register(self, gate_cls: type[gates.Gate]) -> Callable[[Rule], Rule]:
@@ -108,8 +113,7 @@ class Compiler:
         if len(gate.qubits) == 2:
             pair = tuple(platform.qubit(q)[0] for q in qubits_ids)
             assert len(pair) == 2
-            nativegate = natives.two_qubit[pair]
-            return rule(gate, nativegate)
+            return rule(gate, natives.two_qubit, pair)
 
         raise NotImplementedError(f"{type(gate)} is not a native gate.")
 

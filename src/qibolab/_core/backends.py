@@ -7,8 +7,8 @@ from qibo.result import MeasurementOutcomes
 from qibolab._version import __version__ as qibolab_version
 
 from .compilers import Compiler
+from .compilers.compiler import TWO_QUBIT_RULES
 from .identifier import QubitId, QubitPairId
-from .native import TwoQubitNatives
 from .platform import Platform, create_platform
 from .platform.load import available_platforms
 
@@ -69,18 +69,16 @@ class QibolabBackend(NumpyBackend):
     @property
     def natives(self) -> list[str]:
         """Returns the list of native gates supported by the platform."""
-        compiler = Compiler.default()
-        natives = [g.__name__ for g in list(compiler.rules)]
-        calibrated = self.platform.natives.two_qubit
-
-        check_2q = list(TwoQubitNatives.model_fields.keys())
-        for gate in check_2q:
-            if gate in natives and all(
-                getattr(calibrated[p], gate) is None for p in self.connectivity
-            ):
-                natives.remove(gate)
-
-        return natives
+        calibrated = {
+            label
+            for natives in self.platform.natives.two_qubit.values()
+            for label in natives
+        }
+        return [
+            gate.__name__
+            for gate in Compiler.default().rules
+            if gate not in TWO_QUBIT_RULES or gate.__name__ in calibrated
+        ]
 
     def apply_gate(self, gate, state, nqubits):  # pragma: no cover
         raise NotImplementedError("Qibolab cannot apply gates directly.")

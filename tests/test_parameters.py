@@ -4,26 +4,36 @@ import pytest
 
 from qibolab._core.components.configs import Config
 from qibolab._core.native import Native, TwoQubitNatives
-from qibolab._core.parameters import ConfigKinds, Parameters, TwoQubitContainer
+from qibolab._core.parameters import ConfigKinds, NativeGates, Parameters
 from qibolab._core.platform.load import create_platform
 from qibolab._core.pulses.pulse import Pulse
 
 
-def test_two_qubit_container():
-    """The container guarantees access to symmetric interactions.
+def test_two_qubit_natives_labels():
+    """Two-qubit natives take any label, in any pair order, and drop null gates."""
+    natives = NativeGates.model_validate(
+        {"two_qubit": {"1-0": {"CZ": [], "my-gate": []}}}
+    )
+    assert natives.two_qubit == {(1, 0): {"CZ": Native(), "my-gate": Native()}}
+    assert isinstance(natives.two_qubit[(1, 0)], TwoQubitNatives)
+    assert natives.model_dump()["two_qubit"] == {"1-0": {"CZ": [], "my-gate": []}}
 
-    Swapped indexing is working (only with getitem, not other dict
-    methods) if all the registered natives are symmetric.
-    """
-    symmetric = TwoQubitContainer({(0, 1): TwoQubitNatives(CZ=Native())})
-    assert symmetric[1, 0].CZ is not None
+    legacy = NativeGates.model_validate(
+        {"two_qubit": {"0-1": {"CZ": [], "CNOT": None, "iSWAP": None}}}
+    )
+    assert legacy.two_qubit == {(0, 1): {"CZ": Native()}}
+    assert isinstance(legacy.two_qubit[(0, 1)], TwoQubitNatives)
 
-    asymmetric = TwoQubitContainer({(0, 1): TwoQubitNatives(CNOT=Native())})
-    with pytest.raises(KeyError):
-        asymmetric[(1, 0)]
 
-    empty = TwoQubitContainer({(0, 1): TwoQubitNatives()})
-    assert empty[(1, 0)] is not None
+def test_two_qubit_natives_legacy_attributes():
+    """Legacy attribute access to CZ, CNOT and iSWAP warns of its deprecation."""
+    natives = TwoQubitNatives(CZ=Native())
+    with pytest.deprecated_call():
+        assert natives.CZ == Native()
+    with pytest.deprecated_call():
+        assert natives.CNOT is None
+    with pytest.raises(AttributeError):
+        _ = natives.Cz
 
 
 class DummyConfig(Config):

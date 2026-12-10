@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from qibolab._core.native import Native, SingleQubitNatives, TwoQubitNatives, rotation
+from qibolab._core.native import Native, SingleQubitNatives, rotation
 from qibolab._core.pulses import Drag, Gaussian, Pulse, Rectangular
 from qibolab._core.sequence import PulseSequence
 
@@ -100,48 +100,6 @@ def test_rotation_rx90(amplitude, theta):
     else:
         assert len(rx90_seq) == 1
         assert pulse_rx90.amplitude == 2 * pulse_rx.amplitude
-
-
-def test_two_qubit_natives_symmetric():
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-        CNOT=Native(PulseSequence()),
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
-
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is True
-
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-    )
-    assert natives.symmetric is True
-
-    natives = TwoQubitNatives(
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is True
-
-    natives = TwoQubitNatives(
-        CNOT=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
-
-    natives = TwoQubitNatives(
-        CZ=Native(PulseSequence()),
-        CNOT=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
-
-    natives = TwoQubitNatives(
-        CNOT=Native(PulseSequence()),
-        iSWAP=Native(PulseSequence()),
-    )
-    assert natives.symmetric is False
 
 
 def test_single_qubit_natives_r_uuid_uniqueness():

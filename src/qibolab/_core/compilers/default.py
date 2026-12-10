@@ -8,7 +8,8 @@ import math
 import numpy as np
 from qibo.gates import Align, Gate
 
-from ..native import SingleQubitNatives, TwoQubitNatives
+from ..identifier import QubitPairId
+from ..native import MissingNative, SingleQubitNatives, TwoQubitNatives
 from ..pulses import Delay, VirtualZ
 from ..qubits import Qubit
 from ..sequence import PulseSequence
@@ -43,23 +44,55 @@ def gpi_rule(gate: Gate, natives: SingleQubitNatives) -> PulseSequence:
     return natives.R(theta=np.pi, phi=gate.parameters[0])
 
 
-def cz_rule(gate: Gate, natives: TwoQubitNatives) -> PulseSequence:
+def _two_qubit_native(
+    two_qubit: dict[QubitPairId, TwoQubitNatives],
+    pair: QubitPairId,
+    gate: str,
+    symmetric: bool,
+) -> PulseSequence:
+    """Sequence of the native ``gate`` acting on ``pair``.
+
+    A ``symmetric`` gate may be defined for either order of the pair, but only for one.
+    """
+    pairs = [pair, (pair[1], pair[0])] if symmetric else [pair]
+    found = [p for p in pairs if gate in two_qubit.get(p, {})]
+    if len(found) == 0:
+        raise MissingNative(f"{gate} on qubits {pair}")
+    if len(found) > 1:
+        raise ValueError(
+            f"{gate} is defined for both {pairs[0]} and {pairs[1]}: keep only one."
+        )
+    return two_qubit[found[0]][gate].create_sequence()
+
+
+def cz_rule(
+    gate: Gate, two_qubit: dict[QubitPairId, TwoQubitNatives], pair: QubitPairId
+) -> PulseSequence:
     """CZ applied as defined in the platform runcard.
 
-    Applying the CZ gate may involve sending pulses on qubits that the
-    gate is not directly acting on.
+    The CZ is symmetric, so it may be defined for either order of the pair, but only for
+    one. Applying the CZ gate may involve sending pulses on qubits that the gate is not
+    directly acting on.
     """
-    return natives.ensure("CZ").create_sequence()
+    return _two_qubit_native(two_qubit, pair, "CZ", symmetric=True)
 
 
-def iswap_rule(gate: Gate, natives: TwoQubitNatives) -> PulseSequence:
-    """iSWAP applied as defined in the platform runcard."""
-    return natives.ensure("iSWAP").create_sequence()
+def iswap_rule(
+    gate: Gate, two_qubit: dict[QubitPairId, TwoQubitNatives], pair: QubitPairId
+) -> PulseSequence:
+    """iSWAP applied as defined in the platform runcard.
+
+    The iSWAP is symmetric, so it may be defined for either order of the pair, but only
+    for one.
+    """
+    return _two_qubit_native(two_qubit, pair, "iSWAP", symmetric=True)
 
 
-def cnot_rule(gate: Gate, natives: TwoQubitNatives) -> PulseSequence:
-    """CNOT applied as defined in the platform runcard."""
-    return natives.ensure("CNOT").create_sequence()
+def cnot_rule(
+    gate: Gate, two_qubit: dict[QubitPairId, TwoQubitNatives], pair: QubitPairId
+) -> PulseSequence:
+    """CNOT applied as defined in the platform runcard, in the given direction."""
+    return _two_qubit_native(two_qubit, pair, "CNOT", symmetric=False)
 
 
 def measurement_rule(gate: Gate, natives: list[SingleQubitNatives]) -> PulseSequence:
