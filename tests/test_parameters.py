@@ -1,7 +1,6 @@
 from typing import Literal
 
 import pytest
-from pydantic import ValidationError
 
 from qibolab._core.components.configs import Config
 from qibolab._core.native import Native, TwoQubitNatives
@@ -11,7 +10,7 @@ from qibolab._core.pulses.pulse import Pulse
 
 
 def test_two_qubit_natives_labels():
-    """Two-qubit natives take any label, in any pair order, and no null gates."""
+    """Two-qubit natives take any label, in any pair order, and drop null gates."""
     natives = NativeGates.model_validate(
         {"two_qubit": {"1-0": {"CZ": [], "my-gate": []}}}
     )
@@ -19,8 +18,11 @@ def test_two_qubit_natives_labels():
     assert isinstance(natives.two_qubit[(1, 0)], TwoQubitNatives)
     assert natives.model_dump()["two_qubit"] == {"1-0": {"CZ": [], "my-gate": []}}
 
-    with pytest.raises(ValidationError):
-        NativeGates.model_validate({"two_qubit": {"0-1": {"CNOT": None}}})
+    legacy = NativeGates.model_validate(
+        {"two_qubit": {"0-1": {"CZ": [], "CNOT": None, "iSWAP": None}}}
+    )
+    assert legacy.two_qubit == {(0, 1): {"CZ": Native()}}
+    assert isinstance(legacy.two_qubit[(0, 1)], TwoQubitNatives)
 
 
 def test_two_qubit_natives_legacy_attributes():
