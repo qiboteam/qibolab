@@ -140,8 +140,12 @@ class TwoQubitNatives(dict[str, Native]):
         if name in _LEGACY_TWO_QUBIT:
             warnings.warn(
                 f"`natives.{name}` is deprecated, use `natives.get({name!r})`.",
-                DeprecationWarning,
+                FutureWarning,
                 stacklevel=2,
             )
             return self.get(name)
         raise AttributeError(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # shortcut: legacy attribute writes would be lost, remove with the class
+        raise AttributeError(f"Use natives[{name!r}] = ... to set a two-qubit native.")

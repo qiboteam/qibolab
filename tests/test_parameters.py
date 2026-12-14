@@ -28,12 +28,15 @@ def test_two_qubit_natives_labels():
 def test_two_qubit_natives_legacy_attributes():
     """Legacy attribute access to CZ, CNOT and iSWAP warns of its deprecation."""
     natives = TwoQubitNatives(CZ=Native())
-    with pytest.deprecated_call():
+    with pytest.warns(FutureWarning):
         assert natives.CZ == Native()
-    with pytest.deprecated_call():
+    with pytest.warns(FutureWarning):
         assert natives.CNOT is None
     with pytest.raises(AttributeError):
         _ = natives.Cz
+    # writing an attribute would not reach the dict, so it fails
+    with pytest.raises(AttributeError, match=r"natives\['CZ'\]"):
+        natives.CZ = Native()
 
 
 class DummyConfig(Config):
