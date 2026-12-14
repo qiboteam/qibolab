@@ -116,7 +116,7 @@ def test_cnot_sequence(platform: Platform, setup: str):
     """Test CNOT sequence with emulator."""
     if platform.nqubits < 2:
         pytest.skip(f"Plaform {platform} requires at least two qubits.")
-    if platform.natives.two_qubit[0, 1].CNOT is None:
+    if platform.natives.two_qubit[0, 1].get("CNOT") is None:
         pytest.skip(f"Skipping due to missing CNOT for platform {platform}.")
     q0 = platform.natives.single_qubit[0]
     q1 = platform.natives.single_qubit[1]
@@ -125,7 +125,7 @@ def test_cnot_sequence(platform: Platform, setup: str):
     if setup == "X":
         seq += q0.RX()
 
-    seq = pair.CNOT()
+    seq = pair["CNOT"].create_sequence()
     seq |= q0.MZ() + q1.MZ()
     target_handle = list(seq.channel(platform.qubits[1].acquisition))[-1].id
     res = platform.execute([seq], nshots=1e4)
@@ -144,7 +144,7 @@ def test_cz_sequence(
     """Test CZ sequence with emulator."""
     if platform.nqubits < 2:
         pytest.skip(f"Plaform {platform} requires at least two qubits.")
-    if platform.natives.two_qubit[0, 1].CZ is None:
+    if platform.natives.two_qubit[0, 1].get("CZ") is None:
         pytest.skip(f"Skipping due to missing CZ for platform {platform}.")
     q0 = platform.natives.single_qubit[0]
     q1 = platform.natives.single_qubit[1]
@@ -153,7 +153,7 @@ def test_cz_sequence(
     seq = PulseSequence()
     seq += q0.R(theta=np.pi / 2, phi=np.pi / 2)
     seq += q1.R(theta=np.pi / 2, phi=np.pi / 2)
-    seq |= pair.CZ()
+    seq |= pair["CZ"].create_sequence()
     seq |= q0.RX() + q1.R(theta=np.pi / 2, phi=np.pi / 2)
     seq |= q0.MZ() + q1.MZ()
     control_handle = list(seq.channel(platform.qubits[0].acquisition))[-1].id
@@ -169,7 +169,7 @@ def test_iswap_sequence(
     """Test iSWAP sequence with emulator."""
     if platform.nqubits < 2:
         pytest.skip(f"Plaform {platform} requires at least two qubits.")
-    if platform.natives.two_qubit[0, 1].iSWAP is None:
+    if platform.natives.two_qubit[0, 1].get("iSWAP") is None:
         pytest.skip(f"Skipping due to missing iSWAP for platform {platform}.")
     q0 = platform.natives.single_qubit[0]
     q1 = platform.natives.single_qubit[1]
@@ -177,7 +177,7 @@ def test_iswap_sequence(
 
     seq = PulseSequence()
     seq += q0.RX()
-    seq |= pair.iSWAP()
+    seq |= pair["iSWAP"].create_sequence()
     seq |= q0.MZ() + q1.MZ()
     control_handle = list(seq.channel(platform.qubits[0].acquisition))[-1].id
     target_handle = list(seq.channel(platform.qubits[1].acquisition))[-1].id

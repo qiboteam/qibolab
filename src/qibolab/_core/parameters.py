@@ -4,7 +4,7 @@ The format is explained in the :ref:`Loading platform parameters from
 JSON <parameters_json>` example.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from types import UnionType
 from typing import Annotated, Any, ClassVar, Union
 
@@ -15,7 +15,6 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
-from pydantic_core import core_schema
 
 from .components import BuiltinConfig, Config
 from .execution_parameters import ConfigUpdate, ExecutionParameters, Update
@@ -71,45 +70,6 @@ class Settings(Model):
         return options
 
 
-class TwoQubitContainer(dict[QubitPairId, TwoQubitNatives]):
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, source_type: Any, handler: Callable[[Any], core_schema.CoreSchema]
-    ) -> core_schema.CoreSchema:
-        schema = handler(dict[QubitPairId, TwoQubitNatives])
-        return core_schema.no_info_after_validator_function(
-            cls._validate,
-            schema,
-            serialization=core_schema.plain_serializer_function_ser_schema(
-                cls._serialize, info_arg=False
-            ),
-        )
-
-    @classmethod
-    def _validate(cls, value):
-        return cls(value)
-
-    @staticmethod
-    def _serialize(value):
-        return TypeAdapter(dict[QubitPairId, TwoQubitNatives]).dump_python(value)
-
-    def __getitem__(self, key: QubitPairId):
-        try:
-            return super().__getitem__(key)
-        except KeyError:
-            try:
-                value = super().__getitem__((key[1], key[0]))
-            except KeyError:
-                raise KeyError(
-                    f"No two-qubit gate for qubits {key} is defined in the platform."
-                )
-            if value.symmetric:
-                return value
-            raise KeyError(
-                f"Two-qubit gate {key} not symmetric and only {(key[1], key[0])} is defined in the platform."
-            )
-
-
 class NativeGates(Model):
     """Native gates parameters.
 
@@ -118,7 +78,7 @@ class NativeGates(Model):
 
     single_qubit: dict[QubitId, SingleQubitNatives] = Field(default_factory=dict)
     coupler: dict[QubitId, SingleQubitNatives] = Field(default_factory=dict)
-    two_qubit: TwoQubitContainer = Field(default_factory=dict)
+    two_qubit: dict[QubitPairId, TwoQubitNatives] = Field(default_factory=dict)
 
     @property
     def element(self) -> dict[QubitId, SingleQubitNatives]:

@@ -1,6 +1,9 @@
-from typing import Annotated
+import warnings
+from typing import Any
 
 import numpy as np
+from pydantic import GetCoreSchemaHandler, model_validator
+from pydantic_core import core_schema
 
 from .pulses import Pulse
 from .sequence import PulseSequence
@@ -86,8 +89,15 @@ class SingleQubitNatives(NativeContainer):
     """Pulse to drive to qubit from state 1 to state 2."""
     MZ: Native | None = None
     """Measurement pulse."""
-    CP: Native | None = None
-    """Pulse to activate coupler."""
+
+    # shortcut: the unused ``CP`` (coupler pulse) native was removed, but older
+    # platforms still serialize it. Drop it on load, remove once platforms are updated.
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_cp(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "CP"}
+        return data
 
     def R(self, theta: float = np.pi, phi: float = 0.0) -> PulseSequence:
         """Create a sequence for single-qubit rotation.
@@ -101,19 +111,41 @@ class SingleQubitNatives(NativeContainer):
         return rotation(self.RX(), theta, phi)
 
 
-class TwoQubitNatives(NativeContainer):
-    """Container with the native two-qubit gates acting on a specific pair of
-    qubits."""
+_LEGACY_TWO_QUBIT = ("CZ", "CNOT", "iSWAP")
 
-    CZ: Annotated[Native | None, {"symmetric": True}] = None
-    CNOT: Annotated[Native | None, {"symmetric": False}] = None
-    iSWAP: Annotated[Native | None, {"symmetric": True}] = None
 
-    @property
-    def symmetric(self):
-        """Check if the defined two-qubit gates are symmetric between target
-        and control qubits."""
-        return all(
-            info.metadata[0]["symmetric"] or getattr(self, fld) is None
-            for fld, info in type(self).model_fields.items()
+class TwoQubitNatives(dict[str, Native]):
+    """Native gates acting on a pair of qubits, by label.
+
+    Labels are free: qibolab gives them no meaning, only the compiler rules do
+    (e.g. :func:`qibolab._core.compilers.default.cz_rule` plays ``"CZ"``).
+    """
+
+    # shortcut: a subclass instead of a plain ``dict[str, Native]`` only to provide the
+    # legacy attribute access below. pydantic cannot validate a dict subclass on its
+    # own, so this hook validates a plain dict and wraps it. Remove the class, the hook
+    # and the attribute access together.
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        # ``null`` entries, written by older platforms, are dropped
+        return core_schema.no_info_after_validator_function(
+            lambda d: cls({k: v for k, v in d.items() if v is not None}),
+            handler(dict[str, Native | None]),
         )
+
+    def __getattr__(self, name: str) -> Native | None:
+        # shortcut: legacy attribute access, remove once callers use ``natives["CZ"]``
+        if name in _LEGACY_TWO_QUBIT:
+            warnings.warn(
+                f"`natives.{name}` is deprecated, use `natives.get({name!r})`.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            return self.get(name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # shortcut: legacy attribute writes would be lost, remove with the class
+        raise AttributeError(f"Use natives[{name!r}] = ... to set a two-qubit native.")

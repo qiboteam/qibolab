@@ -40,7 +40,7 @@ def test_cnot(platform, setup):
         pytest.skip("CNOT requires at least two qubits.")
     if len(backend.platform.couplers) > 0:
         pytest.skip(f"Plaform {platform} with couplers unsupported.")
-    if backend.platform.natives.two_qubit[0, 1].CNOT is None:
+    if backend.platform.natives.two_qubit[0, 1].get("CNOT") is None:
         pytest.skip(f"Platform {platform} doesn't support CNOT.")
     circuit = Circuit(2)
     if setup == "X":
@@ -60,7 +60,7 @@ def test_iswap(platform):
     backend = construct_backend(backend="qibolab", platform=platform)
     if backend.platform.nqubits < 2:
         pytest.skip("iSWAP requires at least two qubits.")
-    if backend.platform.natives.two_qubit[0, 1].iSWAP is None:
+    if backend.platform.natives.two_qubit[0, 1].get("iSWAP") is None:
         pytest.skip(f"Platform {platform} doesn't support iSWAP.")
     circuit = Circuit(2)
     circuit.add(gates.GPI(0, 0))
