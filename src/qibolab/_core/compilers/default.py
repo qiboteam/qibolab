@@ -55,7 +55,7 @@ def _two_qubit_native(
     A ``symmetric`` gate may be defined for either order of the pair, but only for one.
     """
     pairs = [pair, (pair[1], pair[0])] if symmetric else [pair]
-    found = [p for p in pairs if two_qubit.get(p, {}).get(gate) is not None]
+    found = [p for p in pairs if gate in two_qubit.get(p, {})]
     if len(found) == 0:
         raise MissingNative(f"{gate} on qubits {pair}")
     if len(found) > 1:
