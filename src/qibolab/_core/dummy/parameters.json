@@ -215,8 +215,7 @@
               }
             }
           ]
-        ],
-        "CP": null
+        ]
       },
       "1": {
         "RX": [
@@ -288,8 +287,7 @@
               }
             }
           ]
-        ],
-        "CP": null
+        ]
       },
       "2": {
         "RX": [
@@ -359,8 +357,7 @@
               }
             }
           ]
-        ],
-        "CP": null
+        ]
       },
       "3": {
         "RX": [
@@ -431,8 +428,7 @@
               }
             }
           ]
-        ],
-        "CP": null
+        ]
       },
       "4": {
         "RX": [
@@ -504,90 +500,29 @@
               }
             }
           ]
-        ],
-        "CP": null
+        ]
       }
     },
     "coupler": {
       "0": {
         "RX": null,
         "RX12": null,
-        "MZ": null,
-        "CP": [
-          [
-            "coupler_0/flux",
-            {
-              "duration": 30.0,
-              "amplitude": 0.05,
-              "envelope": {
-                "kind": "gaussian",
-                "rel_sigma": 0.2
-              },
-              "relative_phase": 0.0,
-              "kind": "pulse"
-            }
-          ]
-        ]
+        "MZ": null
       },
       "1": {
         "RX": null,
         "RX12": null,
-        "MZ": null,
-        "CP": [
-          [
-            "coupler_1/flux",
-            {
-              "duration": 30.0,
-              "amplitude": 0.05,
-              "envelope": {
-                "kind": "gaussian",
-                "rel_sigma": 0.2
-              },
-              "relative_phase": 0.0,
-              "kind": "pulse"
-            }
-          ]
-        ]
+        "MZ": null
       },
       "3": {
         "RX": null,
         "RX12": null,
-        "MZ": null,
-        "CP": [
-          [
-            "coupler_3/flux",
-            {
-              "duration": 30.0,
-              "amplitude": 0.05,
-              "envelope": {
-                "kind": "gaussian",
-                "rel_sigma": 0.2
-              },
-              "relative_phase": 0.0,
-              "kind": "pulse"
-            }
-          ]
-        ]
+        "MZ": null
       },
       "4": {
         "RX": null,
         "RX12": null,
-        "MZ": null,
-        "CP": [
-          [
-            "coupler_4/flux",
-            {
-              "duration": 30.0,
-              "amplitude": 0.05,
-              "envelope": {
-                "kind": "gaussian",
-                "rel_sigma": 0.2
-              },
-              "relative_phase": 0.0,
-              "kind": "pulse"
-            }
-          ]
-        ]
+        "MZ": null
       }
     },
     "two_qubit": {

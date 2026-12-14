@@ -151,8 +151,7 @@
                 }
               }
             ]
-          ],
-          "CP": null
+          ]
         },
         "1": {
           "RX": [
@@ -207,28 +206,13 @@
                 }
               }
             ]
-          ],
-          "CP": null
+          ]
         },
         "2": {
           "RX": null,
           "RX90": null,
           "RX12": null,
-          "MZ": null,
-          "CP": [
-            [
-              "coupler_2/flux",
-              {
-                "duration": 40,
-                "amplitude":0,
-                "envelope": {
-                  "kind": "gaussian",
-                  "rel_sigma": 0.2
-                },
-                "kind": "pulse"
-              }
-            ]
-          ]
+          "MZ": null
         }
       },
       "two_qubit": {

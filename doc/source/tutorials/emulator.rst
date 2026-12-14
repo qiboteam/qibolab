@@ -107,7 +107,6 @@ the section ``configs``. Here is an example
                                 },
                             ]
                         ],
-                        "CP": None,
                     }
                 }
             },

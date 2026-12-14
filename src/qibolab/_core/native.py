@@ -2,7 +2,7 @@ import warnings
 from typing import Any
 
 import numpy as np
-from pydantic import GetCoreSchemaHandler
+from pydantic import GetCoreSchemaHandler, model_validator
 from pydantic_core import core_schema
 
 from .pulses import Pulse
@@ -89,8 +89,15 @@ class SingleQubitNatives(NativeContainer):
     """Pulse to drive to qubit from state 1 to state 2."""
     MZ: Native | None = None
     """Measurement pulse."""
-    CP: Native | None = None
-    """Pulse to activate coupler."""
+
+    # shortcut: the unused ``CP`` (coupler pulse) native was removed, but older
+    # platforms still serialize it. Drop it on load, remove once platforms are updated.
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_cp(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "CP"}
+        return data
 
     def R(self, theta: float = np.pi, phi: float = 0.0) -> PulseSequence:
         """Create a sequence for single-qubit rotation.

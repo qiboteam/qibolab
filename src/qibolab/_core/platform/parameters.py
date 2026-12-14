@@ -34,8 +34,6 @@ def _gate_channel(qubit: Qubit, gate: str) -> ChannelId | None:
         return qubit.drive_extra[(1, 2)]
     if gate == "MZ":
         return qubit.acquisition
-    if gate == "CP":
-        return qubit.flux
 
 
 def _gate_sequence(qubit: Qubit, gate: str) -> Native:
@@ -98,12 +96,9 @@ def initialize_parameters(
                 configs |= _channel_config(id, channel)
 
     single_qubit = {
-        q: _native_builder(qubit, natives - {"CP"})
-        for q, qubit in hardware.qubits.items()
+        q: _native_builder(qubit, natives) for q, qubit in hardware.qubits.items()
     }
-    coupler = {
-        q: _native_builder(qubit, {"CP"}) for q, qubit in hardware.couplers.items()
-    }
+    coupler = {q: SingleQubitNatives() for q in hardware.couplers}
     two_qubit = {
         TypeAdapter(QubitPairId).validate_python(pair): TwoQubitNatives()
         for pair in (pairs if pairs is not None else ())
