@@ -239,8 +239,6 @@ def _validate_input_command(
             )
         if options.averaging_mode is not AveragingMode.CYCLIC:
             raise NotImplementedError("Raw data acquisition can only be averaged")
-    if options.fast_reset:
-        raise NotImplementedError("Fast reset is not supported")
 
 
 def _update_cfg(cfg, options: ExecutionParameters):

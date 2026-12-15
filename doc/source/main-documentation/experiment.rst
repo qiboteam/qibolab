@@ -39,7 +39,6 @@ To illustrate, here is an examples of how to instantiate a pulse using the Qibol
     options = dict(
         nshots=1000,
         relaxation_time=10,
-        fast_reset=False,
         acquisition_type=AcquisitionType.INTEGRATION,
         averaging_mode=AveragingMode.CYCLIC,
     )
@@ -264,11 +263,10 @@ It encompasses essential information that tailors the execution to specific requ
 
 - ``nshots``: Specifies the number of experiment repetitions.
 - ``relaxation_time``: Introduces a wait time between repetitions, measured in nanoseconds (ns).
-- ``fast_reset``: Enables or disables fast reset functionality, if supported; raises an error if not supported.
 - ``acquisition_type``: Determines the acquisition mode for results.
 - ``averaging_mode``: Defines the mode for result averaging.
 
-The first three parameters are straightforward in their purpose. However, let's take a closer look at the last two parameters.
+The first two parameters are straightforward in their purpose. However, let's take a closer look at the last two parameters.
 
 Supported acquisition types, accessible via the :class:`qibolab.AcquisitionType` enumeration, include:
 
@@ -312,7 +310,6 @@ For example in
         [sequence],
         nshots=1000,
         relaxation_time=10,
-        fast_reset=False,
         acquisition_type=AcquisitionType.INTEGRATION,
         averaging_mode=AveragingMode.CYCLIC,
     )

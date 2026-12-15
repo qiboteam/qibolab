@@ -71,8 +71,6 @@ class ExecutionParameters(Model):
 
     Default is the runcard value.
     """
-    fast_reset: bool = False
-    """Enable or disable fast reset."""
     acquisition_type: AcquisitionType = AcquisitionType.DISCRIMINATION
     """Data acquisition type."""
     averaging_mode: AveragingMode = AveragingMode.SINGLESHOT
