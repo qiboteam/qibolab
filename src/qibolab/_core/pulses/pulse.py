@@ -13,6 +13,7 @@ from .envelope import Envelope, IqWaveform, Waveform
 __all__ = [
     "Acquisition",
     "Align",
+    "Conditional",
     "Delay",
     "Pulse",
     "PulseId",
@@ -207,7 +208,51 @@ class Align(_PulseLike):
     """Channels to synchronize. Sorted and deduplicated, since order is irrelevant."""
 
 
+class Conditional(_PulseLike):
+    """Pulses played only if the last preceding acquisition on a channel measured the
+    state ``1``.
+
+    Otherwise the channel idles for the same duration, so the timing of the following
+    instructions does not depend on the outcome.
+
+    The pulses play on the channel the element is placed on. The outcome has to be
+    available when the element starts, so it has to begin at least the controller's
+    feedback latency after the acquisition ends.
+    """
+
+    kind: Literal["conditional"] = "conditional"
+
+    pulses: tuple[Annotated[Pulse | Delay, Field(discriminator="kind")], ...]
+    """Pulses played in sequence, if the condition is satisfied."""
+    acquisition: ChannelId
+    """Channel of the acquisition that decides the condition.
+
+    The condition is the outcome of the last acquisition on this channel that ends
+    before the element starts, in the same sequence, cf.
+    :meth:`PulseSequence.conditional_to_acquisition`.
+    """
+
+    @property
+    def duration(self) -> float:
+        """Duration in ns, independent of the measurement outcome."""
+        return sum(p.duration for p in self.pulses)
+
+    # The inherited `new` only renews the outer identifier, leaving the inner pulses
+    # with the original ones, so they are renewed here too.
+    def new(self) -> "PulseLike":
+        return cast(
+            PulseLike,
+            self.model_copy(
+                deep=True,
+                update={
+                    "id_": uuid4(),
+                    "pulses": tuple(p.new() for p in self.pulses),
+                },
+            ),
+        )
+
+
 PulseLike = Annotated[
-    Align | Pulse | Delay | VirtualZ | Acquisition | Readout,
+    Align | Pulse | Delay | VirtualZ | Acquisition | Readout | Conditional,
     Field(discriminator="kind"),
 ]

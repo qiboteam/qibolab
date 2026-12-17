@@ -12,7 +12,7 @@ from pydantic_core import core_schema
 from qibolab._core.pulses.pulse import PulseId, VirtualZ
 
 from .identifier import ChannelId
-from .pulses import Acquisition, Align, Delay, Pulse, PulseLike, Readout
+from .pulses import Acquisition, Align, Conditional, Delay, Pulse, PulseLike, Readout
 
 __all__ = ["PulseSequence"]
 
@@ -211,6 +211,44 @@ class PulseSequence(UserList[_Element]):
         # pulse filter needed to exclude delays
         return [(ch, p) for ch, p in self if isinstance(p, (Acquisition, Readout))]
 
+    def conditional_to_acquisition(self) -> dict[PulseId, PulseId]:
+        """Map the ID of each :class:`Conditional` to that of its acquisition.
+
+        That is the last acquisition on the channel named by the Conditional's
+        ``acquisition`` field that ends before the Conditional starts. Raises an error
+        if there is none.
+        """
+        # Start time of each element, measured from the start of the sequence.
+        resolved = self.align_to_delays()
+        starts: dict[PulseId, float] = {}
+        for ch in resolved.channels:
+            time = 0.0
+            for p in resolved.channel(ch):
+                starts[p.id] = time
+                assert not isinstance(p, Align)
+                time += p.duration
+
+        mapping = {}
+        for _, cond in resolved:
+            if not isinstance(cond, Conditional):
+                continue
+            # Keep the last match, since the Conditional uses the latest acquisition
+            # that ends before the Conditional starts.
+            acq = None
+            for p in resolved.channel(cond.acquisition):
+                if (
+                    isinstance(p, (Acquisition, Readout))
+                    and starts[p.id] + p.duration <= starts[cond.id]
+                ):
+                    acq = p.id
+            if acq is None:
+                raise ValueError(
+                    f"A Conditional depends on {cond.acquisition}, but no acquisition "
+                    "on that channel ends before it starts."
+                )
+            mapping[cond.id] = acq
+        return mapping
+
     @property
     def split_readouts(self) -> "PulseSequence":
         """Split readout operations in its constituents.
@@ -270,6 +308,9 @@ class PulseSequence(UserList[_Element]):
         The method is compatible with the presence of further :class:`VirtualZ` in the
         original sequence.
 
+        Pulses within a :class:`Conditional` keep their relative phases, since a frame
+        transformation can not be conditional.
+
         The basic formula just relies on the composition of Pauli matrices'
         exponential. Cf. :cite:t:`Manenti:2023zzn`, Sec. 14.6.4 (or any other similar
         reference).
@@ -304,29 +345,30 @@ class PulseSequence(UserList[_Element]):
         seq = PulseSequence()
         phases = defaultdict(float)
 
+        def add_phase(ev: PulseLike, phase: float) -> PulseLike:
+            return (
+                ev.model_copy(update={"relative_phase": ev.relative_phase + phase})
+                if isinstance(ev, Pulse)
+                else ev
+            )
+
         for ch, ev in self:
             if isinstance(ev, VirtualZ):
                 phases[ch] += ev.phase
-            elif isinstance(ev, Pulse):
-                seq.append(
-                    (
-                        ch,
-                        ev.model_copy(
-                            update={"relative_phase": ev.relative_phase + phases[ch]}
-                        ),
-                    )
-                )
+            elif isinstance(ev, Conditional):
+                pulses = tuple(add_phase(p, phases[ch]) for p in ev.pulses)
+                seq.append((ch, ev.model_copy(update={"pulses": pulses})))
             else:
-                seq.append((ch, ev))
+                seq.append((ch, add_phase(ev, phases[ch])))
 
         return seq
 
     def collect_vzs(self) -> "PulseSequence":
         """Collect subsequent :class:`VirtualZ` rotations.
 
-        For each channel, it divides :class:`VirtualZ` in groups delimited by pulses.
-        Each group is collected and transformed in a single :class:`VirtualZ`, just summing
-        the angles.
+        For each channel, it divides :class:`VirtualZ` in groups delimited by pulses and
+        :class:`Conditional` elements. Each group is collected and transformed in a
+        single :class:`VirtualZ`, just summing the angles.
         """
         seq = PulseSequence()
         phases = defaultdict(float)
@@ -341,7 +383,7 @@ class PulseSequence(UserList[_Element]):
                 phases[ch] += ev.phase
                 continue
 
-            if isinstance(ev, Pulse):
+            if isinstance(ev, (Pulse, Conditional)):
                 collect(ch)
 
             seq.append((ch, ev))
