@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from qibolab._core.execution_parameters import AcquisitionType, AveragingMode
+from qibolab._core.pulses import Conditional, Delay
 from qibolab._core.sweeper import Parameter, Sweeper
 
 NSHOTS = 1000
@@ -51,3 +52,14 @@ def test_sweepers(platform):
     acq_handle = list(seq.channel(platform.qubits[0].acquisition))[-1].id
     res = platform.execute([seq], [[sweeper]], nshots=NSHOTS)
     assert res[acq_handle].shape == (NSHOTS, 2)
+
+
+def test_conditional_unsupported(platform):
+    natives = platform.natives.single_qubit[0]
+    sequence = natives.MZ()
+    ((acquisition, readout),) = sequence
+    ((drive, pulse),) = natives.RX()
+    sequence.append((drive, Delay(duration=readout.duration)))
+    sequence.append((drive, Conditional(pulses=[pulse], acquisition=acquisition)))
+    with pytest.raises(NotImplementedError, match="emulator"):
+        platform.execute([sequence], nshots=NSHOTS)
