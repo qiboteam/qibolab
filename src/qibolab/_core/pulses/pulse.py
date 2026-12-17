@@ -209,33 +209,29 @@ class Align(_PulseLike):
 
 
 class Conditional(_PulseLike):
-    """Pulses played only if the last preceding acquisition on a channel measured the
-    state ``1``.
+    """Pulses played only if a readout measures 1.
 
-    Otherwise the channel idles for the same duration, so the timing of the following
-    instructions does not depend on the outcome.
+    The ``readout`` plays on the ``acquisition`` channel at the start of the element.
+    When it ends, the ``pulses`` play on the element's own channel if the outcome is 1.
+    Otherwise that channel idles for the same duration, so the timing does not depend on
+    the outcome.
 
-    The pulses play on the channel the element is placed on. The outcome has to be
-    available when the element starts, so it has to begin at least the controller's
-    feedback latency after the acquisition ends.
+    The element occupies both channels for its whole duration.
     """
 
     kind: Literal["conditional"] = "conditional"
 
+    readout: Readout
+    """Measurement deciding whether the pulses play."""
     pulses: tuple[Annotated[Pulse | Delay, Field(discriminator="kind")], ...]
-    """Pulses played in sequence, if the condition is satisfied."""
+    """Pulses and delays following the readout."""
     acquisition: ChannelId
-    """Channel of the acquisition that decides the condition.
-
-    The condition is the outcome of the last acquisition on this channel that ends
-    before the element starts, in the same sequence, cf.
-    :meth:`PulseSequence.conditional_to_acquisition`.
-    """
+    """Channel the readout plays on."""
 
     @property
     def duration(self) -> float:
-        """Duration in ns, independent of the measurement outcome."""
-        return sum(p.duration for p in self.pulses)
+        """Duration [ns] of the readout plus the pulses."""
+        return self.readout.duration + sum(p.duration for p in self.pulses)
 
     # The inherited `new` only renews the outer identifier, leaving the inner pulses
     # with the original ones, so they are renewed here too.
@@ -246,6 +242,7 @@ class Conditional(_PulseLike):
                 deep=True,
                 update={
                     "id_": uuid4(),
+                    "readout": self.readout.new(),
                     "pulses": tuple(p.new() for p in self.pulses),
                 },
             ),

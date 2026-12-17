@@ -561,64 +561,37 @@ def test_vzs_to_relative_phases(rng: np.random.Generator) -> None:
 
 
 def _conditional_sequence() -> tuple[PulseSequence, Conditional]:
-    """A reset round: the conditional element is decided by ``seq[0]``."""
     readout = Readout.from_probe(
         Pulse(duration=1000, amplitude=0.1, envelope=Rectangular())
     )
     pulse = Pulse(duration=40, amplitude=0.5, envelope=Rectangular())
-    cond = Conditional(pulses=[pulse, Delay(duration=8)], acquisition="q0/acquisition")
-    seq = PulseSequence(
-        [
-            ("q0/acquisition", readout),
-            ("q0/drive", Delay(duration=1400)),
-            ("q0/drive", VirtualZ(phase=0.3)),
-            ("q0/drive", cond),
-        ]
+    cond = Conditional(
+        readout=readout,
+        pulses=[Delay(duration=400), pulse],
+        acquisition="q0/acquisition",
     )
+    seq = PulseSequence([("q0/drive", VirtualZ(phase=0.3)), ("q0/drive", cond)])
     return seq, cond
 
 
 def test_conditional_sequence():
     seq, cond = _conditional_sequence()
-    assert seq.channel_duration("q0/drive") == 1400 + cond.duration
-    # not an acquisition, though depending on one
-    assert [ch for ch, _ in seq.acquisitions] == [cond.acquisition]
-    assert seq.conditional_to_acquisition() == {cond.id: seq[0][1].id}
+    assert seq.channels == {"q0/drive", "q0/acquisition"}
+    for ch in seq.channels:
+        assert list(seq.channel(ch))[-1] == cond
+        assert seq.by_channel[ch][-1] == cond
+        assert seq.channel_duration(ch) == 1440
+    assert seq.acquisitions == [(cond.acquisition, cond.readout)]
 
-    # the reference survives serialization and renewed identifiers
+    seq |= [("q0/acquisition", cond.readout.new())]
+    assert seq.channel_duration("q0/acquisition") == 2440
+    assert [type(p) for p in seq.align_to_delays().channel("q0/acquisition")] == [
+        Conditional,
+        Readout,
+    ]
+
     aslist = TypeAdapter(PulseSequence).dump_python(seq)
-    loaded = PulseSequence.load(aslist)
-    assert loaded == seq
-    renewed = PulseSequence([(ch, p.new()) for ch, p in seq])
-    for new in (loaded, renewed):
-        assert new.conditional_to_acquisition() == {new[3][1].id: new[0][1].id}
-
-
-def test_conditional_to_acquisition():
-    """The last acquisition ending before the Conditional starts decides it."""
-    seq, cond = _conditional_sequence()
-    readout = seq[0][1]
-    # the order of the sequence across channels is irrelevant
-    swapped = PulseSequence(seq[1:] + seq[:1])
-    assert swapped.conditional_to_acquisition() == {cond.id: readout.id}
-
-    # an acquisition ending after the start does not count, one ending before does
-    later = Acquisition(duration=500)
-    repeated = seq + [
-        ("q0/acquisition", later),
-        ("q0/drive", Delay(duration=200)),
-        ("q0/drive", cond.new()),
-    ]
-    assert list(repeated.conditional_to_acquisition().values()) == [
-        readout.id,
-        later.id,
-    ]
-
-    # the acquisition has to end before the Conditional starts, in the same sequence
-    early = PulseSequence([("q0/drive", cond), ("q0/acquisition", readout)])
-    for invalid in (early, PulseSequence(seq[1:])):
-        with pytest.raises(ValueError, match="ends before"):
-            invalid.conditional_to_acquisition()
+    assert PulseSequence.load(aslist) == seq
 
 
 def test_conditional_phases():
@@ -627,8 +600,8 @@ def test_conditional_phases():
 
     relph = seq.to_relative_phases()[-1][1]
     assert isinstance(relph, Conditional)
-    assert pytest.approx(relph.pulses[0].relative_phase) == 0.3
-    assert isinstance(relph.pulses[1], Delay)
+    assert isinstance(relph.pulses[0], Delay)
+    assert pytest.approx(relph.pulses[1].relative_phase) == 0.3
 
     # the conditional element delimits a rotations block, as a pulse would do
     collected = seq.collect_vzs()

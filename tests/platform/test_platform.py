@@ -89,10 +89,9 @@ def test_conditional():
     """The dummy accepts a Conditional, ignoring the condition."""
     platform = create_platform("dummy")
     natives = platform.natives.single_qubit[0]
-    sequence = natives.MZ()
-    (acquisition, readout), ((drive, pulse),) = sequence[0], natives.RX()
-    sequence.append((drive, Delay(duration=readout.duration)))
-    sequence.append((drive, Conditional(pulses=[pulse], acquisition=acquisition)))
+    ((acquisition, readout),), ((drive, pulse),) = natives.MZ(), natives.RX()
+    cond = Conditional(readout=readout, pulses=[pulse], acquisition=acquisition)
+    sequence = PulseSequence([(drive, cond)])
 
     results = platform.execute([sequence], nshots=10)
     assert list(results) == [readout.id]

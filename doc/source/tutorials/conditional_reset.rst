@@ -6,17 +6,22 @@ A qubit can be reset by waiting several times its :math:`T_1`, which is what
 faster. It measures the qubit, and if the outcome is 1 it plays a :math:`\pi` pulse to
 bring the qubit back to :math:`|0\rangle`.
 
-Qibolab expresses this with a :class:`qibolab.Conditional` element. It wraps the pulses
-to play, and names the acquisition channel that decides whether they play:
+Qibolab expresses this with a :class:`qibolab.Conditional` element, placed on the
+drive channel. It holds the readout and the pulses to play, and names the acquisition
+channel of the readout:
 
 .. code-block:: python
 
-    Conditional(pulses=[pi], acquisition="0/acquisition")
+    Conditional(
+        readout=readout,
+        pulses=[Delay(duration=WAIT), pi],
+        acquisition="0/acquisition",
+    )
 
-The decision is the outcome of the last acquisition on ``0/acquisition`` that ends
-before the element starts. If it measured :math:`|1\rangle`, ``pi`` is played. Otherwise
-the channel stays idle for the same duration, so the timing of everything that follows
-does not depend on the outcome.
+The readout plays on ``0/acquisition`` at the start of the element. When it ends,
+``pi`` plays if the readout measured :math:`|1\rangle`. Otherwise the drive channel
+stays idle for the same duration, so the timing of everything that follows does not
+depend on the outcome. The element occupies both channels for its whole duration.
 
 
 A reset at the start of each shot
@@ -40,15 +45,22 @@ round leaves some residual excitation, so it is usually repeated:
     natives = platform.natives.single_qubit[0]
     ((_, pi),) = natives.RX
 
-    WAIT = 4000  # ns, from the start of the readout to the pi pulse
+    WAIT = 2000  # ns, from the end of the readout to the pi pulse
     ROUNDS = 3
     IDLE = 5000  # ns, between the reset and the experiment
 
 
     def reset_round():
-        return natives.MZ.create_sequence() + [
-            (qubit.drive, Delay(duration=WAIT)),
-            (qubit.drive, Conditional(pulses=[pi], acquisition=qubit.acquisition)),
+        ((_, readout),) = natives.MZ()
+        return [
+            (
+                qubit.drive,
+                Conditional(
+                    readout=readout,
+                    pulses=[Delay(duration=WAIT), pi],
+                    acquisition=qubit.acquisition,
+                ),
+            )
         ]
 
 
@@ -70,10 +82,9 @@ round leaves some residual excitation, so it is usually repeated:
     )
     platform.disconnect()
 
-Use ``|`` to concatenate the rounds, as above. It aligns each round after the previous
-one, and the driver adds the readout's time of flight before it resolves the alignment.
-If you place delays by hand instead, you also have to account for the time of flight and
-the output latency of the probe.
+Use ``|`` to concatenate the rounds, as above. Each element starts its pulses after its
+own readout, and the driver adds the readout's time of flight, so no delays have to be
+placed by hand.
 
 The results contain one entry per readout, including the reset readouts. The
 experiment's outcome is the last acquisition in the sequence.
@@ -85,13 +96,13 @@ trigger of the last readout, see :ref:`conditional-parameters`.
 A reset at the end of each shot
 -------------------------------
 
-The experiment's final readout can serve as the first reset round, which saves one
-readout per shot:
+The experiment's final readout can serve as the readout of the first reset round,
+which saves one readout per shot:
 
 .. code-block:: text
 
-    experiment -> final readout -> Delay(WAIT) -> Conditional(pi)
-               -> [readout -> Delay(WAIT) -> Conditional(pi)] x (ROUNDS - 1)
+    experiment -> Conditional(final readout, [Delay(WAIT), pi])
+               -> [Conditional(readout, [Delay(WAIT), pi])] x (ROUNDS - 1)
 
 The settle time then goes into ``relaxation_time``. The final readout has to be the
 first acquisition of that qubit in the sequence.
@@ -106,10 +117,10 @@ Choosing the parameters
 -----------------------
 
 Besides a well-calibrated :math:`\pi` pulse and high-fidelity readout, conditional
-reset requires calibrating the parameters below. Times in the table are measured from
-the start of the readout. ``acq_end`` is the end of the acquisition: time of flight,
-plus the probe output latency, plus the acquisition duration. ``probe_end`` is the end
-of the probe.
+reset requires calibrating the parameters below. ``WAIT`` is measured from the end of
+the readout, the others from its start. ``acq_end`` is the end of the acquisition: time
+of flight, plus the probe output latency, plus the acquisition duration. ``probe_end``
+is the end of the probe.
 
 .. list-table::
     :header-rows: 1
@@ -119,7 +130,7 @@ of the probe.
       - How to choose it
       - What happens if it is wrong
     * - ``WAIT``
-      - ``max(acq_end + feedback latency, probe_end + depletion time)``, plus a
+      - ``max(feedback latency, probe_end + depletion time - acq_end)``, plus a
         small margin.
       - Too short for the latency: the outcome has not arrived yet, so the pulse
         never plays. Too short for the depletion: photons left in the resonator

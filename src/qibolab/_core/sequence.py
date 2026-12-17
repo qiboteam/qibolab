@@ -24,6 +24,16 @@ InputOps = Readout | Acquisition
 _adapted_sequence = TypeAdapter(list[_Element])
 
 
+def _occupied_channels(channel: ChannelId, pulse: PulseLike) -> tuple[ChannelId, ...]:
+    """Channels occupied by ``pulse``, placed on ``channel``.
+
+    A :class:`Conditional` also occupies its acquisition channel.
+    """
+    if isinstance(pulse, Conditional):
+        return (channel, pulse.acquisition)
+    return (channel,)
+
+
 def _synchronize(sequence: "PulseSequence", channels: Iterable[ChannelId]) -> None:
     """Helper for ``concatenate`` and ``align_to_delays``.
 
@@ -80,13 +90,21 @@ class PulseSequence(UserList[_Element]):
     @property
     def channels(self) -> set[ChannelId]:
         """Channels involved in the sequence."""
-        return {ch for (ch, _) in self if ch != ALIGN} | {
-            ch for (_, p) in self if isinstance(p, Align) for ch in p.channels
-        }
+        return (
+            {ch for (ch, _) in self if ch != ALIGN}
+            | {ch for (_, p) in self if isinstance(p, Align) for ch in p.channels}
+            | {p.acquisition for (_, p) in self if isinstance(p, Conditional)}
+        )
 
     def channel(self, channel: ChannelId) -> Iterable[PulseLike]:
-        """Isolate pulses on a given channel."""
-        return (pulse for (ch, pulse) in self if ch == channel)
+        """Isolate pulses on a given channel.
+
+        This includes the :class:`Conditional` elements whose acquisition channel is
+        ``channel``.
+        """
+        return (
+            pulse for (ch, pulse) in self if channel in _occupied_channels(ch, pulse)
+        )
 
     def channel_duration(self, channel: ChannelId) -> float:
         """Duration of the given channel."""
@@ -206,48 +224,15 @@ class PulseSequence(UserList[_Element]):
         .. note::
 
             This selects only the :class:`Acquisition` events, and not all the
-            instructions directed to an acquistion channel
+            instructions directed to an acquistion channel. The readouts of
+            :class:`Conditional` elements are included, on their acquisition channel.
         """
         # pulse filter needed to exclude delays
-        return [(ch, p) for ch, p in self if isinstance(p, (Acquisition, Readout))]
-
-    def conditional_to_acquisition(self) -> dict[PulseId, PulseId]:
-        """Map the ID of each :class:`Conditional` to that of its acquisition.
-
-        That is the last acquisition on the channel named by the Conditional's
-        ``acquisition`` field that ends before the Conditional starts. Raises an error
-        if there is none.
-        """
-        # Start time of each element, measured from the start of the sequence.
-        resolved = self.align_to_delays()
-        starts: dict[PulseId, float] = {}
-        for ch in resolved.channels:
-            time = 0.0
-            for p in resolved.channel(ch):
-                starts[p.id] = time
-                assert not isinstance(p, Align)
-                time += p.duration
-
-        mapping = {}
-        for _, cond in resolved:
-            if not isinstance(cond, Conditional):
-                continue
-            # Keep the last match, since the Conditional uses the latest acquisition
-            # that ends before the Conditional starts.
-            acq = None
-            for p in resolved.channel(cond.acquisition):
-                if (
-                    isinstance(p, (Acquisition, Readout))
-                    and starts[p.id] + p.duration <= starts[cond.id]
-                ):
-                    acq = p.id
-            if acq is None:
-                raise ValueError(
-                    f"A Conditional depends on {cond.acquisition}, but no acquisition "
-                    "on that channel ends before it starts."
-                )
-            mapping[cond.id] = acq
-        return mapping
+        return [
+            (p.acquisition, p.readout) if isinstance(p, Conditional) else (ch, p)
+            for ch, p in self
+            if isinstance(p, (Acquisition, Readout, Conditional))
+        ]
 
     @property
     def split_readouts(self) -> "PulseSequence":
@@ -291,7 +276,8 @@ class PulseSequence(UserList[_Element]):
         """Separate sequence into channels dictionary."""
         seqs = defaultdict(list)
         for ch, pulse in self:
-            seqs[ch].append(pulse)
+            for occupied in _occupied_channels(ch, pulse):
+                seqs[occupied].append(pulse)
 
         return seqs
 

@@ -32,20 +32,23 @@ def test_readout():
 def test_conditional():
     p = Pulse(duration=40, amplitude=0.5, envelope=Rectangular())
     r = Readout.from_probe(Pulse(duration=1000, amplitude=0.1, envelope=Rectangular()))
-    c = Conditional(pulses=[p, Delay(duration=8)], acquisition="0/acquisition")
-    assert c.duration == 48
+    c = Conditional(
+        readout=r, pulses=[p, Delay(duration=8)], acquisition="0/acquisition"
+    )
+    assert c.duration == 1048
     assert Conditional.model_validate(c.model_dump()) == c
 
     new = c.new()
     assert new == c
     assert new.id != c.id
     assert new.pulses[0].id != p.id
+    assert new.readout.id != r.id
     assert new.acquisition == c.acquisition
 
     # only pulses and delays can be conditionally played
     for invalid in (r, VirtualZ(phase=0.1), c):
         with raises(ValidationError):
-            Conditional(pulses=[invalid], acquisition="0/acquisition")
+            Conditional(readout=r, pulses=[invalid], acquisition="0/acquisition")
 
 
 def test_envelope_waveform_i_q():
