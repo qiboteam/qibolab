@@ -400,6 +400,8 @@ def test_readout_frequency_relative_to_probe_lo():
 
     (readout,) = convert(sequence, ENVELOPE_SAMPLING_RATE, channels, configs)
     assert readout["frequency"] == pytest.approx(500)  # 6 GHz probe - 5.5 GHz LO
+    assert readout["dac"] == 0  # the probe DAC, not the acquisition path
+    assert readout["adc"] == 1
 
 
 def _loops(sequence, sweepers, firmware, channels=None, configs=None):
