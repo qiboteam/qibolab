@@ -7,6 +7,7 @@ from pydantic import TypeAdapter
 from qibolab._core.pulses import (
     Acquisition,
     Align,
+    Conditional,
     Delay,
     Drag,
     Gaussian,
@@ -557,3 +558,51 @@ def test_vzs_to_relative_phases(rng: np.random.Generator) -> None:
     for ph, ev in zip(np.add.accumulate(phases), relph_1ch_seq):
         assert isinstance(ev[1], Pulse)
         assert pytest.approx(ev[1].relative_phase) == ph
+
+
+def _conditional_sequence() -> tuple[PulseSequence, Conditional]:
+    readout = Readout.from_probe(
+        Pulse(duration=1000, amplitude=0.1, envelope=Rectangular())
+    )
+    pulse = Pulse(duration=40, amplitude=0.5, envelope=Rectangular())
+    cond = Conditional(
+        readout=readout,
+        pulses=[Delay(duration=400), pulse],
+        acquisition="q0/acquisition",
+    )
+    seq = PulseSequence([("q0/drive", VirtualZ(phase=0.3)), ("q0/drive", cond)])
+    return seq, cond
+
+
+def test_conditional_sequence():
+    seq, cond = _conditional_sequence()
+    assert seq.channels == {"q0/drive", "q0/acquisition"}
+    for ch in seq.channels:
+        assert list(seq.channel(ch))[-1] == cond
+        assert seq.by_channel[ch][-1] == cond
+        assert seq.channel_duration(ch) == 1440
+    assert seq.acquisitions == [(cond.acquisition, cond.readout)]
+
+    seq |= [("q0/acquisition", cond.readout.new())]
+    assert seq.channel_duration("q0/acquisition") == 2440
+    assert [type(p) for p in seq.align_to_delays().channel("q0/acquisition")] == [
+        Conditional,
+        Readout,
+    ]
+
+    aslist = TypeAdapter(PulseSequence).dump_python(seq)
+    assert PulseSequence.load(aslist) == seq
+
+
+def test_conditional_phases():
+    """The frame phase applies to the conditional pulses as well."""
+    seq, _ = _conditional_sequence()
+
+    relph = seq.to_relative_phases()[-1][1]
+    assert isinstance(relph, Conditional)
+    assert isinstance(relph.pulses[0], Delay)
+    assert pytest.approx(relph.pulses[1].relative_phase) == 0.3
+
+    # the conditional element delimits a rotations block, as a pulse would do
+    collected = seq.collect_vzs()
+    assert [type(p) for _, p in collected][-2:] == [VirtualZ, Conditional]

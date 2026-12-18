@@ -13,6 +13,7 @@ from .envelope import Envelope, IqWaveform, Waveform
 __all__ = [
     "Acquisition",
     "Align",
+    "Conditional",
     "Delay",
     "Pulse",
     "PulseId",
@@ -207,7 +208,48 @@ class Align(_PulseLike):
     """Channels to synchronize. Sorted and deduplicated, since order is irrelevant."""
 
 
+class Conditional(_PulseLike):
+    """Pulses played only if a readout measures 1.
+
+    The ``readout`` plays on the ``acquisition`` channel at the start of the element.
+    When it ends, the ``pulses`` play on the element's own channel if the outcome is 1.
+    Otherwise that channel idles for the same duration, so the timing does not depend on
+    the outcome.
+
+    The element occupies both channels for its whole duration.
+    """
+
+    kind: Literal["conditional"] = "conditional"
+
+    readout: Readout
+    """Measurement deciding whether the pulses play."""
+    pulses: tuple[Annotated[Pulse | Delay, Field(discriminator="kind")], ...]
+    """Pulses and delays following the readout."""
+    acquisition: ChannelId
+    """Channel the readout plays on."""
+
+    @property
+    def duration(self) -> float:
+        """Duration [ns] of the readout plus the pulses."""
+        return self.readout.duration + sum(p.duration for p in self.pulses)
+
+    # The inherited `new` only renews the outer identifier, leaving the inner pulses
+    # with the original ones, so they are renewed here too.
+    def new(self) -> "PulseLike":
+        return cast(
+            PulseLike,
+            self.model_copy(
+                deep=True,
+                update={
+                    "id_": uuid4(),
+                    "readout": self.readout.new(),
+                    "pulses": tuple(p.new() for p in self.pulses),
+                },
+            ),
+        )
+
+
 PulseLike = Annotated[
-    Align | Pulse | Delay | VirtualZ | Acquisition | Readout,
+    Align | Pulse | Delay | VirtualZ | Acquisition | Readout | Conditional,
     Field(discriminator="kind"),
 ]
