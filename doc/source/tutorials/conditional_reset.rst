@@ -24,8 +24,8 @@ stays idle for the same duration, so the timing of everything that follows does 
 depend on the outcome. The element occupies both channels for its whole duration.
 
 
-A reset at the start of each shot
----------------------------------
+Reset rounds
+------------
 
 One reset round is a readout, a wait, and the conditional :math:`\pi` pulse. A single
 round leaves some residual excitation, so it is usually repeated:
@@ -92,20 +92,8 @@ experiment's outcome is the last acquisition in the sequence.
 The ``relaxation_time`` is now much shorter than :math:`T_1`. It only has to cover the
 trigger of the last readout, see :ref:`conditional-parameters`.
 
-
-A reset at the end of each shot
--------------------------------
-
-The experiment's final readout can serve as the readout of the first reset round,
-which saves one readout per shot:
-
-.. code-block:: text
-
-    experiment -> Conditional(final readout, [Delay(WAIT), pi])
-               -> [Conditional(readout, [Delay(WAIT), pi])] x (ROUNDS - 1)
-
-The settle time then goes into ``relaxation_time``. The final readout has to be the
-first acquisition of that qubit in the sequence.
+The reset can also be placed at the end of the shot, with the experiment's final readout
+as the readout of the first round, which saves one readout per shot.
 
 If a conditional pulse is skipped, a frame change (:class:`qibolab.VirtualZ`) that
 is still pending on that channel is lost. Frames are reset at every shot, so this
@@ -144,14 +132,12 @@ is the end of the probe.
         extra round adds another readout and another chance of a false 1.
     * - ``IDLE``
       - Long enough for the qubit and resonator to settle after the last reset
-        readout. Increase it until the experiment's result stops changing. For a
-        reset at the end of the shot, this time goes into ``relaxation_time``.
+        readout. Increase it until the experiment's result stops changing.
       - The qubit has not settled after the readouts, so the preparation error
         depends on the length of the experiment.
     * - ``relaxation_time``
       - Long enough that the last readout's trigger, at ``acq_end`` plus the
-        feedback latency, arrives before the next shot starts. For a reset at the
-        end of the shot, add the settle time (``IDLE``).
+        feedback latency, arrives before the next shot starts.
       - The last readout's trigger arrives after the next shot has started, and the
         next reset acts on it.
 
