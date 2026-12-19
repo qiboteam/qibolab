@@ -25,6 +25,8 @@ __all__ = []
 
 def _integration_length(sequence: Q1Sequence) -> int | None:
     """Find integration length based on sequence waveform lengths."""
+    if sequence.integration_length is not None:
+        return sequence.integration_length
     lengths = {
         line.instruction.duration
         for line in sequence.program.elements

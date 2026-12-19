@@ -1,6 +1,6 @@
 from collections.abc import Callable, Container, Iterable
 from enum import Enum, auto
-from itertools import groupby
+from itertools import groupby, pairwise
 
 import numpy as np
 
@@ -15,13 +15,42 @@ from qibolab._core.instruments.qblox.q1asm.ast_ import (
     Value,
 )
 from qibolab._core.instruments.qblox.sequence.asm import Registers
-from qibolab._core.pulses import Pulse, PulseId, PulseLike, Rectangular
+from qibolab._core.pulses import Pulse, PulseId, PulseLike, Readout, Rectangular
 from qibolab._core.serialize import Model
 from qibolab._core.sweeper import ParallelSweepers, Parameter, Range, Sweeper
 
 from .asm import MAX_PARAM, _validate_sweeper_value, convert
 
-__all__ = ["is_offset_rectangular"]
+__all__ = ["is_offset_rectangular", "offset_readout_schedule"]
+
+MIN_GAP = 4
+"""Minimum separation [ns] between consecutive real-time instructions."""
+
+
+def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
+    """Timing of a readout whose rectangular probe is synthesized through offsets.
+
+    Times are in ns from the probe start, and they are returned as ``(probe_end,
+    acquisition_start, end)``, where the acquisition starts after the time of flight,
+    and the readout ends with the acquisition.
+
+    ``None`` is returned if the probe has to be played from waveform memory instead:
+    when it is not rectangular, it is shorter than 8 ns, it lasts longer than the whole
+    readout (it would keep playing past the end of the event), or two distinct events
+    are closer than :data:`MIN_GAP`, which the real-time instructions cannot resolve.
+    """
+    probe = readout.probe
+    if not isinstance(probe.envelope, Rectangular) or probe.duration < 8:
+        return None
+    probe_end = round(probe.duration)
+    start = round(readout.time_of_flight)
+    end = start + round(readout.acquisition.duration)
+    if start < 0 or probe_end > end:
+        return None
+    times = sorted({0, start, probe_end, end})
+    if any(b - a < MIN_GAP for a, b in pairwise(times)):
+        return None
+    return probe_end, start, end
 
 
 def is_offset_rectangular(
@@ -37,6 +66,10 @@ def is_offset_rectangular(
     A duration sweep is the only parameter that can change the offset-vs-waveform
     decision, since it affects the 8 ns threshold.
     """
+    if isinstance(pulse, Readout):
+        # the probe duration is not swept independently of the readout, and the
+        # timing of the offsets relative to the acquisition is fixed at compile time
+        return duration_sweep is None and offset_readout_schedule(pulse) is not None
     if not (isinstance(pulse, Pulse) and isinstance(pulse.envelope, Rectangular)):
         return False
     if duration_sweep is not None:
