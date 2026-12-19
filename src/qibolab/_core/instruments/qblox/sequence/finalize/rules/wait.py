@@ -7,6 +7,7 @@ from ....q1asm.ast_ import (
     Line,
     Loop,
     Move,
+    Nop,
     Reference,
     Register,
     Sub,
@@ -83,9 +84,14 @@ def _map_swept_wait(line: Line, state: LongWaits) -> tuple[Block, LongWaits]:
 
     register = Registers.wait.value
     loop, end = f"swept_wait{state.n}", f"swept_wait_end{state.n}"
+    skip = f"swept_wait_skip{state.n}"
 
     block = [
         Move(source=instr.duration, destination=register),
+        Line(
+            instruction=Jlt(a=register, b=MIN_WAIT, address=Reference(label=skip)),
+            comment="skip waits shorter than the minimum",
+        ),
         Line(
             instruction=Jlt(a=register, b=MAX_WAIT + 1, address=Reference(label=end)),
             label=loop,
@@ -94,6 +100,7 @@ def _map_swept_wait(line: Line, state: LongWaits) -> tuple[Block, LongWaits]:
         Sub(a=register, b=STEP, destination=register),
         Jmp(address=Reference(label=loop)),
         Line(instruction=Wait(duration=register), label=end),
+        Line(instruction=Nop(), label=skip),
     ]
 
     return block, LongWaits(n=state.n + 1)
@@ -106,6 +113,10 @@ swept_wait = LineRule(
 
 ``wait`` only reads the lower 16 bits of a register, so its value is consumed in chunks
 until the remainder fits :const:`MAX_WAIT`. The register is left untouched.
+
+Values below :const:`MIN_WAIT` skip the wait, since the Q1 core does not support shorter
+real-time instructions. This is exact for null durations, e.g. a swept delay starting
+at 0.
 """
 
 
