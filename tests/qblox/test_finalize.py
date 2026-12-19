@@ -253,17 +253,23 @@ def _run_swept_wait(lines: list[Line], value: int) -> int:
     return total
 
 
-@pytest.mark.parametrize("value", [4, 65535, 65536, 65539, 131067, 200_000])
+@pytest.mark.parametrize("value", [0, 4, 65535, 65536, 65539, 131067, 200_000])
 def test_swept_wait_split(value):
-    """A register wait is split into bounded waits, preserving the total."""
+    """A register wait is split into bounded waits, preserving the total.
+
+    A null value, as for a swept delay starting at 0, skips the wait entirely, instead
+    of executing a ``wait`` below the Q1 minimum.
+    """
     block = [Wait(duration=Register(number=7)), Wait(duration=Register(number=7))]
     result = transform(block, (wait.swept_wait,))
     labels = [el.label for el in result if el.label is not None]
     assert labels == [
         "swept_wait0",
         "swept_wait_end0",
+        "swept_wait_skip0",
         "swept_wait1",
         "swept_wait_end1",
+        "swept_wait_skip1",
     ]
     assert _run_swept_wait(result, value) == 2 * value
 
