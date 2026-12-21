@@ -28,3 +28,14 @@ def test_param_from_range_invalid_frequency(irange):
         Param.from_range(
             irange, Parameter.frequency, ParamRole.FREQUENCY, None, "drive"
         )
+
+
+@pytest.mark.parametrize("irange", [(0, 20, 4), (4, 10, 1)])
+def test_param_from_range_wait(irange):
+    Param.from_range(irange, Parameter.duration, ParamRole.DURATION, None, None)
+
+
+@pytest.mark.parametrize("irange", [(1, 10, 1), (0, 10, 2)])
+def test_param_from_range_short_wait(irange):
+    with pytest.raises(ValueError, match="cannot be realized"):
+        Param.from_range(irange, Parameter.duration, ParamRole.DURATION, None, None)

@@ -1,5 +1,6 @@
 from qibolab._core.serialize import Model
 
+from ....limits import MAX_WAIT, MIN_WAIT
 from ....q1asm.ast_ import (
     Block,
     Jlt,
@@ -7,6 +8,7 @@ from ....q1asm.ast_ import (
     Line,
     Loop,
     Move,
+    Nop,
     Reference,
     Register,
     Sub,
@@ -22,8 +24,6 @@ __all__ = [
     "swept_wait",
 ]
 
-MAX_WAIT = 2**16 - 1
-MIN_WAIT = 4
 STEP = MAX_WAIT - MIN_WAIT + 1
 
 
@@ -83,9 +83,14 @@ def _map_swept_wait(line: Line, state: LongWaits) -> tuple[Block, LongWaits]:
 
     register = Registers.wait.value
     loop, end = f"swept_wait{state.n}", f"swept_wait_end{state.n}"
+    skip = f"swept_wait_skip{state.n}"
 
     block = [
         Move(source=instr.duration, destination=register),
+        Line(
+            instruction=Jlt(a=register, b=MIN_WAIT, address=Reference(label=skip)),
+            comment="skip waits shorter than the minimum",
+        ),
         Line(
             instruction=Jlt(a=register, b=MAX_WAIT + 1, address=Reference(label=end)),
             label=loop,
@@ -94,6 +99,7 @@ def _map_swept_wait(line: Line, state: LongWaits) -> tuple[Block, LongWaits]:
         Sub(a=register, b=STEP, destination=register),
         Jmp(address=Reference(label=loop)),
         Line(instruction=Wait(duration=register), label=end),
+        Line(instruction=Nop(), label=skip),
     ]
 
     return block, LongWaits(n=state.n + 1)
@@ -106,6 +112,12 @@ swept_wait = LineRule(
 
 ``wait`` only reads the lower 16 bits of a register, so its value is consumed in chunks
 until the remainder fits :const:`MAX_WAIT`. The register is left untouched.
+
+Values below :const:`MIN_WAIT` skip the wait, since the Q1 core does not support shorter
+real-time instructions. This is exact for null durations, e.g. a swept delay starting
+at 0, while sweeps including values in between are rejected when compiled, by the
+:exc:`ValueError` raised in
+:meth:`~qibolab._core.instruments.qblox.sequence.sweepers.Param.from_range`.
 """
 
 
