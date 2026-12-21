@@ -57,7 +57,7 @@ def is_offset_rectangular(
     decision, since it affects the 8 ns threshold.
     """
     if isinstance(pulse, Readout):
-        # the offset timing is fixed at compile time
+        # readout duration sweeps are not supported, cf. `_process_readout`
         return duration_sweep is None and offset_readout_schedule(pulse) is not None
     if not (isinstance(pulse, Pulse) and isinstance(pulse.envelope, Rectangular)):
         return False
