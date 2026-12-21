@@ -46,9 +46,15 @@ def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
         plus the acquisition. The readout is scheduled on the acquisition channel, while
         the probe plays on its own channel, so the probe keeps playing past the end of
         the event, overlapping with whatever follows, which is not blocked. This is
-        deliberate, though possibly unexpected. Such a probe is not synthesized through
-        offsets, since its end would fall outside the block: it is played from waveform
-        memory instead, so its duration is subject to the waveform memory limit.
+        deliberate, though possibly unexpected.
+
+        Such a probe is not synthesized through offsets. An offset persists until it is
+        reset, and the reset requires its own real-time instructions, which would fall
+        after the end of the readout block: they should be interleaved with whatever
+        follows on the same sequencer, possibly clashing with its instructions, while
+        extending the block would delay the following operations. A waveform instead
+        stops on its own, so the probe is played from waveform memory, and its duration
+        is subject to the waveform memory limit.
     """
     probe = readout.probe
     if not isinstance(probe.envelope, Rectangular) or probe.duration < 8:
