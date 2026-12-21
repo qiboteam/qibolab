@@ -39,6 +39,16 @@ def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
     when it is not rectangular, it is shorter than 8 ns, it lasts longer than the whole
     readout (it would keep playing past the end of the event), or two distinct events
     are closer than :data:`MIN_GAP`, which the real-time instructions cannot resolve.
+
+    .. note::
+
+        A probe is allowed to last longer than its readout, i.e. than the time of flight
+        plus the acquisition. The readout is scheduled on the acquisition channel, while
+        the probe plays on its own channel, so the probe keeps playing past the end of
+        the event, overlapping with whatever follows, which is not blocked. This is
+        deliberate, though possibly unexpected. Such a probe is not synthesized through
+        offsets, since its end would fall outside the block: it is played from waveform
+        memory instead, so its duration is subject to the waveform memory limit.
     """
     probe = readout.probe
     if not isinstance(probe.envelope, Rectangular) or probe.duration < 8:
