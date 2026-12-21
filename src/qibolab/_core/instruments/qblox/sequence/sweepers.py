@@ -1,6 +1,6 @@
 from collections.abc import Callable, Container, Iterable
 from enum import Enum, auto
-from itertools import groupby, pairwise
+from itertools import groupby
 
 import numpy as np
 
@@ -24,50 +24,23 @@ from .asm import MAX_PARAM, _validate_sweeper_value, convert
 
 __all__ = ["is_offset_rectangular", "offset_readout_schedule"]
 
-MIN_GAP = 4
-"""Minimum separation [ns] between consecutive real-time instructions."""
-
 
 def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
-    """Timing of a readout whose rectangular probe is synthesized through offsets.
+    """Acquisition start, probe end and readout end [ns], for an offset-synthesized probe.
 
-    Times are in ns from the probe start, and they are returned as ``(probe_end,
-    acquisition_start, end)``, where the acquisition starts after the time of flight,
-    and the readout ends with the acquisition.
-
-    ``None`` is returned if the probe has to be played from waveform memory instead:
-    when it is not rectangular, it is shorter than 8 ns, it lasts longer than the whole
-    readout (it would keep playing past the end of the event), or two distinct events
-    are closer than :data:`MIN_GAP`, which the real-time instructions cannot resolve.
-
-    .. note::
-
-        A probe is allowed to last longer than its readout, i.e. than the time of flight
-        plus the acquisition. The readout is scheduled on the acquisition channel, while
-        the probe plays on its own channel, so the probe keeps playing past the end of
-        the event, overlapping with whatever follows, which is not blocked. This is
-        deliberate, though possibly unexpected.
-
-        Such a probe is not synthesized through offsets. An offset persists until it is
-        reset, and the reset requires its own real-time instructions, which would fall
-        after the end of the readout block: they should be interleaved with whatever
-        follows on the same sequencer, possibly clashing with its instructions, while
-        extending the block would delay the following operations. A waveform instead
-        stops on its own, so the probe is played from waveform memory, and its duration
-        is subject to the waveform memory limit.
+    ``None`` if the rectangular probe does not end strictly within the acquisition, with
+    all events separated by at least :data:`MIN_WAIT`: it is then played from waveforms.
+    This includes a probe outlasting its readout, which is allowed: switching its offset
+    off would require instructions past the readout block.
     """
-    probe = readout.probe
-    if not isinstance(probe.envelope, Rectangular) or probe.duration < 8:
+    if not isinstance(readout.probe.envelope, Rectangular):
         return None
-    probe_end = round(probe.duration)
     start = round(readout.time_of_flight)
+    probe_end = round(readout.probe.duration)
     end = start + round(readout.acquisition.duration)
-    if start < 0 or probe_end > end:
+    if min(start, probe_end - start, end - probe_end) < MIN_WAIT:
         return None
-    times = sorted({0, start, probe_end, end})
-    if any(b - a < MIN_GAP for a, b in pairwise(times)):
-        return None
-    return probe_end, start, end
+    return start, probe_end, end
 
 
 def is_offset_rectangular(
@@ -84,8 +57,7 @@ def is_offset_rectangular(
     decision, since it affects the 8 ns threshold.
     """
     if isinstance(pulse, Readout):
-        # the probe duration is not swept independently of the readout, and the
-        # timing of the offsets relative to the acquisition is fixed at compile time
+        # the offset timing is fixed at compile time
         return duration_sweep is None and offset_readout_schedule(pulse) is not None
     if not (isinstance(pulse, Pulse) and isinstance(pulse.envelope, Rectangular)):
         return False

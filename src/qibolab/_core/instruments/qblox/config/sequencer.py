@@ -16,30 +16,10 @@ from qibolab._core.execution_parameters import AcquisitionType
 from qibolab._core.identifier import ChannelId
 from qibolab._core.serialize import Model
 
-from ..q1asm.ast_ import Acquire, AcquireWeighed, Line
 from ..sequence import CW_WAVEFORM_INDEX, Q1Sequence
 from .port import PortAddress
 
 __all__ = []
-
-
-def _integration_length(sequence: Q1Sequence) -> int | None:
-    """Find integration length based on sequence waveform lengths."""
-    if sequence.integration_length is not None:
-        return sequence.integration_length
-    lengths = {
-        line.instruction.duration
-        for line in sequence.program.elements
-        if isinstance(line, Line)
-        if isinstance(line.instruction, (Acquire, AcquireWeighed))
-    }
-    if len(lengths) == 0:
-        return None
-    if len(lengths) == 1:
-        return lengths.pop()
-    raise NotImplementedError(
-        "Cannot acquire different lengths using the same sequencer."
-    )
 
 
 _UNTRACKED_SEQUENCER_ATTRS = {"sequence", "nco_freq"}
@@ -130,7 +110,7 @@ class SequencerConfig(Model):
         # acquisition
         if address.input:
             assert isinstance(config, AcquisitionConfig)
-            length = _integration_length(sequence) if sequence is not None else None
+            length = sequence.integration_length if sequence is not None else None
             if length is not None:
                 cfg.integration_length_acq = length
             # discrimination

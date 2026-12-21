@@ -29,7 +29,7 @@ from .acquisition import (
 )
 from .program import program, twpa_program
 from .sweepers import is_offset_rectangular
-from .waveforms import PulseRealization, Waveform, WaveformIndex, waveforms
+from .waveforms import Waveform, WaveformIndex, waveforms
 
 __all__ = ["CW_PROGRAM", "CW_WAVEFORM_INDEX", "Q1Sequence"]
 
@@ -79,13 +79,7 @@ class Q1Sequence(Model):
         PlainValidator(lambda p: p if isinstance(p, Program) else parse(p)),
     ]
     integration_length: int | None = None
-    """Integration length [samples], when not inferable from the program.
-
-    By default, it is the duration of the `acquire` instructions, which acquire until
-    the next real-time instruction. A readout whose probe is synthesized through offsets
-    switches the probe off during the acquisition, thus splitting that duration: the
-    length is then taken from the acquisition windows.
-    """
+    """Integration length [samples], from the acquisition windows."""
 
     @classmethod
     def from_pulses(
@@ -127,7 +121,7 @@ class Q1Sequence(Model):
             weighted=kernel is not None,
         )
         return cls(
-            integration_length=_integration_length(sequence, pulse_realization),
+            integration_length=_integration_length(sequence),
             waveforms={k: w.waveform for k, w in waveform_specs.items()},
             weights=kernel_weights(kernel) if kernel is not None else {},
             acquisitions={k: a.acquisition for k, a in acquisitions_.items()},
@@ -264,16 +258,10 @@ def _check_no_offset_sweep_on_awg_offset_pulse_channel(
             for ch in sweeper.channels
         }
     )
-    # readouts are scheduled on the acquisition channel, but their probe plays on its
-    # probe alias, cf. `_effective_channels`
     if swept_offset_channels and any(
         is_offset_rectangular(pulse, duration_swept.get(pulse.id))
         for ch, pulse in sequence
-        if ch in swept_offset_channels
-        or (
-            isinstance(pulse, Readout)
-            and _effective_channels(ch, [pulse]) & set(swept_offset_channels)
-        )
+        if _effective_channels(ch, [pulse]) & set(swept_offset_channels)
     ):
         raise ValueError(
             "Cannot sweep the offset of channel(s) "
@@ -350,27 +338,14 @@ def compile(
     }
 
 
-def _integration_length(
-    sequence: Iterable[PulseLike], pulse_realization: PulseRealization
-) -> int | None:
-    """Integration length of readouts whose probe is synthesized through offsets.
-
-    ``None`` if there is none, in which case the length is inferred from the program.
-    Durations are expected in samples, i.e. after applying the sampling rate.
-    """
-    events = list(sequence)
-    if not any(
-        isinstance(p, Readout) and p.id in pulse_realization.offset_pulses
-        for p in events
-    ):
-        return None
+def _integration_length(sequence: Iterable[PulseLike]) -> int | None:
     lengths = {
         int(p.acquisition.duration if isinstance(p, Readout) else p.duration)
-        for p in events
+        for p in sequence
         if isinstance(p, (Readout, Acquisition))
     }
     if len(lengths) > 1:
         raise NotImplementedError(
             "Cannot acquire different lengths using the same sequencer."
         )
-    return lengths.pop()
+    return next(iter(lengths), None)

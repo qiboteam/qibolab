@@ -8,6 +8,7 @@ from qibolab._core.pulses.pulse import (
 )
 from qibolab._core.sweeper import Parameter
 
+from ..limits import MAX_WAIT, MIN_WAIT
 from ..q1asm.ast_ import (
     Acquire,
     AcquireWeighed,
@@ -29,7 +30,6 @@ from ..q1asm.ast_ import (
 )
 from .acquisition import AcquisitionSpec, MeasureId
 from .asm import Registers, convert
-from .finalize.rules.wait import MAX_WAIT
 from .sweepers import (
     Param,
     ParameterizedPulse,
@@ -248,70 +248,49 @@ def _process_acquisition(
     return [_acquire(acq, acq.duration)]
 
 
+def _timed(instruction: Instruction, duration: int) -> list[Instruction]:
+    """Set the duration of a real-time instruction, completing it with a wait if long."""
+    if duration <= MAX_WAIT:
+        return [instruction.model_copy(update={"duration": duration})]
+    return [
+        instruction.model_copy(update={"duration": MIN_WAIT}),
+        Wait(duration=duration - MIN_WAIT),
+    ]
+
+
 def _process_offset_readout(
     pulse: Readout,
     params: set[Param],
     acquisitions: dict[MeasureId, AcquisitionSpec],
 ) -> list[Lineable]:
-    """Emit Q1ASM for a readout whose rectangular probe is synthesized through offsets.
-
-    The probe is switched on at the readout start and off at its end, while the
-    acquisition is started after the time of flight. The three events are emitted in
-    time order, each of them followed by waits until the next one. E.g. for a probe
-    ending during the acquisition::
+    """Emit Q1ASM for a readout whose rectangular probe is synthesized through offsets::
 
         reset_ph
         set_awg_offs <amp>, 0
-        upd_param    <tof>                       # probe on
-        acquire      0, bin, <probe - tof>       # acquisition start
+        upd_param    <tof>                        # probe on
+        acquire      0, bin, <probe - tof>        # acquisition start
         set_awg_offs 0, 0
-        upd_param    <tof + acquisition - probe> # probe off
+        upd_param    <tof + acquisition - probe>  # probe off
 
-    Gaps longer than a 16-bit immediate are completed with a wait, which is expanded
-    in a loop on finalization, cf. :func:`.finalize.rules.wait.long_wait`.
-
-    No sample is stored in the waveform memory, hence the probe duration is not limited
-    by it. The `acquire` duration is only the time until the next real-time
-    instruction: the integration length is set separately, from the acquisition window,
-    cf. :attr:`Q1Sequence.integration_length`.
-
-    The block lasts exactly as the readout, except when the probe ends together with
-    the acquisition: then the final `upd_param` adds 4 ns, as for
-    :func:`_process_rectangular`.
+    The ``acquire`` lasts until the next instruction, thus the integration length is set
+    from the acquisition window, cf. :attr:`Q1Sequence.integration_length`.
     """
     schedule = offset_readout_schedule(pulse)
     assert schedule is not None
-    probe_end, start, end = schedule
+    start, probe_end, end = schedule
     amplitude, zero = _offset_amplitude(pulse.probe, params)
-    acq = acquisitions[pulse.id]
-    comment = f"id: 0x{pulse.id.hex[:5]}"
-
     # see `_process_readout` for the phase reset
-    block: list[Lineable] = [Line(instruction=ResetPh(), comment="phase reset")]
-    times = sorted({0, start, probe_end})
-    for i, t in enumerate(times):
-        following = times[i + 1] if i + 1 < len(times) else end
-        if t == 0:
-            block.append(SetAwgOffs(value_0=amplitude, value_1=zero))
-        if t == probe_end:
-            block.append(SetAwgOffs(value_0=0, value_1=0))
-        # the real-time instruction lasts until the next event, if representable, and
-        # longer gaps are completed by waits. A zero gap only occurs for a probe ending
-        # with the acquisition, whose final `upd_param` then extends the block by 4 ns
-        gap = following - t
-        duration = gap if 4 <= gap <= MAX_WAIT else 4
-        # `acquire` latches the parameters as `upd_param` does, so it may switch the
-        # probe at the same time
-        block.append(
-            Line(instruction=_acquire(acq, duration), comment=comment)
-            if t == start
-            else Line(instruction=UpdParam(duration=duration), comment=comment)
-            if t == 0
-            else UpdParam(duration=duration)
-        )
-        if gap > duration:
-            block.append(Wait(duration=gap - duration))
-    return block
+    return [
+        Line(instruction=ResetPh(), comment="phase reset"),
+        Line(
+            instruction=SetAwgOffs(value_0=amplitude, value_1=zero),
+            comment=f"id: 0x{pulse.id.hex[:5]}",
+        ),
+        *_timed(UpdParam(duration=MIN_WAIT), start),
+        *_timed(_acquire(acquisitions[pulse.id], MIN_WAIT), probe_end - start),
+        SetAwgOffs(value_0=0, value_1=0),
+        *_timed(UpdParam(duration=MIN_WAIT), end - probe_end),
+    ]
 
 
 def _process_readout(
