@@ -115,7 +115,9 @@ until the remainder fits :const:`MAX_WAIT`. The register is left untouched.
 
 Values below :const:`MIN_WAIT` skip the wait, since the Q1 core does not support shorter
 real-time instructions. This is exact for null durations, e.g. a swept delay starting
-at 0, while sweeps including values in between are rejected when compiled.
+at 0, while sweeps including values in between are rejected when compiled, by the
+:exc:`ValueError` raised in
+:meth:`~qibolab._core.instruments.qblox.sequence.sweepers.Param.from_range`.
 """
 
 
