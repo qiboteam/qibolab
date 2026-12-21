@@ -131,3 +131,12 @@ def test_offset_sweep_on_probe_alias_is_rejected():
     )
     with pytest.raises(ValueError, match="Cannot sweep the offset"):
         _compile(_readout(), [[sweeper]], channel="q0/acquisition")
+
+
+def test_readout_duration_sweep_is_rejected():
+    readout = _readout()
+    sweeper = Sweeper(
+        parameter=Parameter.duration, values=np.array([400.0, 800.0]), pulses=[readout]
+    )
+    with pytest.raises(NotImplementedError, match="Readout durations"):
+        _compile(readout, [[sweeper]])
