@@ -20,6 +20,7 @@ from qibolab._core.serialize import Model
 from qibolab._core.sweeper import ParallelSweepers, Parameter, Range, Sweeper
 
 from .asm import MAX_PARAM, _validate_sweeper_value, convert
+from .finalize.rules.wait import MIN_WAIT
 
 __all__ = ["is_offset_rectangular"]
 
@@ -149,10 +150,17 @@ class Param(Model):
         Validates the entire range (start, stop, step) before converting.
         """
         start_, stop, step = irange
-        start = start_ - _duration_shift(role, pulse)
+        shift = _duration_shift(role, pulse)
+        start = start_ - shift
         # Validate all points in the range
         for value in (start, stop, step):
             _validate_sweeper_value(value, kind)
+        if role is ParamRole.DURATION:
+            waits = np.arange(start_, stop, step) - shift
+            if np.any((0 < waits) & (waits < MIN_WAIT)):
+                raise ValueError(
+                    f"Swept waits between 0 and {MIN_WAIT} ns cannot be realized."
+                )
         return cls(
             reg=Register(number=0),
             start=int(convert(start, kind)),

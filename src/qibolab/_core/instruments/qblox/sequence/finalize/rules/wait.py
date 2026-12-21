@@ -116,7 +116,7 @@ until the remainder fits :const:`MAX_WAIT`. The register is left untouched.
 
 Values below :const:`MIN_WAIT` skip the wait, since the Q1 core does not support shorter
 real-time instructions. This is exact for null durations, e.g. a swept delay starting
-at 0.
+at 0, while sweeps including values in between are rejected when compiled.
 """
 
 
