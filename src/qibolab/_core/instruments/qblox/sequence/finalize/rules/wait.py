@@ -1,5 +1,6 @@
 from qibolab._core.serialize import Model
 
+from ....limits import MAX_WAIT, MIN_WAIT
 from ....q1asm.ast_ import (
     Block,
     Jlt,
@@ -23,8 +24,6 @@ __all__ = [
     "swept_wait",
 ]
 
-MAX_WAIT = 2**16 - 1
-MIN_WAIT = 4
 STEP = MAX_WAIT - MIN_WAIT + 1
 
 

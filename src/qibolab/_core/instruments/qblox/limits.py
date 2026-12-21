@@ -61,3 +61,10 @@ SEQUENCER_REGISTERS = 64
 
 https://docs.qblox.com/en/v2026.08.0/products/architecture/sequencers/sequencer.html#registers
 """
+
+MIN_WAIT = 4
+MAX_WAIT = 2**16 - 1
+"""Range of the duration of real-time instructions, in ns.
+
+https://docs.qblox.com/en/v0.16.0/cluster/q1_sequence_processor.html#instructions
+"""

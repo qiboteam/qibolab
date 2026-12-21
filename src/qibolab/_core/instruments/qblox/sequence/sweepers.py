@@ -19,8 +19,8 @@ from qibolab._core.pulses import Pulse, PulseId, PulseLike, Rectangular
 from qibolab._core.serialize import Model
 from qibolab._core.sweeper import ParallelSweepers, Parameter, Range, Sweeper
 
+from ..limits import MIN_WAIT
 from .asm import MAX_PARAM, _validate_sweeper_value, convert
-from .finalize.rules.wait import MIN_WAIT
 
 __all__ = ["is_offset_rectangular"]
 
