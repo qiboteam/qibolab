@@ -515,10 +515,6 @@ class SetCond(Instr):
         return self
 
 
-Conditional = SetCond
-"""Conditional instructions."""
-
-
 class UpdParam(Instr):
     """Update parameters.
 
@@ -673,7 +669,7 @@ class WaitSync(Instr):
 WaitOps = Wait | WaitTrigger | WaitSync
 """Real-time wait operation instructions."""
 
-RealTimeInstr = Conditional | Io | Trigger | WaitOps
+RealTimeInstr = SetCond | Io | Trigger | WaitOps
 """Real-time instructions.
 
 These instructions have a duration argument, which corresponds to the
