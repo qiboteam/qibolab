@@ -18,10 +18,8 @@ from qibolab._core.instruments.qblox.q1asm.ast_ import (
 from qibolab._core.instruments.qblox.sequence.sequence import Q1Sequence, compile
 from qibolab._core.instruments.qblox.validate import validate_sequence
 from qibolab._core.pulses import (
-    Acquisition,
     Gaussian,
     Pulse,
-    Readout,
     Rectangular,
 )
 from qibolab._core.sequence import PulseSequence
@@ -158,12 +156,3 @@ def test_offset_sweeper_allowed_when_pulse_is_played(pulse):
     assert any(
         isinstance(i, SetAwgOffs) and isinstance(i.value_0, Register) for i in instrs
     )
-
-
-def test_readout_probe_is_not_synthesized_through_offsets():
-    """Known limitation: readout probe pulses are not synthesized through offsets."""
-    probe = Pulse(duration=1000, amplitude=0.5, envelope=Rectangular())
-    readout = Readout(probe=probe, acquisition=Acquisition(duration=1000))
-    q1seq = _compile([("ch1", readout)])["ch1"]
-    assert len(q1seq.waveforms) == 2
-    assert any(isinstance(i, Play) for i in _instructions(q1seq))

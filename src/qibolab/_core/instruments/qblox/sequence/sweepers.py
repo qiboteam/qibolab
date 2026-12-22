@@ -15,14 +15,32 @@ from qibolab._core.instruments.qblox.q1asm.ast_ import (
     Value,
 )
 from qibolab._core.instruments.qblox.sequence.asm import Registers
-from qibolab._core.pulses import Pulse, PulseId, PulseLike, Rectangular
+from qibolab._core.pulses import Pulse, PulseId, PulseLike, Readout, Rectangular
 from qibolab._core.serialize import Model
 from qibolab._core.sweeper import ParallelSweepers, Parameter, Range, Sweeper
 
 from ..limits import MIN_WAIT
 from .asm import MAX_PARAM, _validate_sweeper_value, convert
 
-__all__ = ["is_offset_rectangular"]
+__all__ = ["is_offset_rectangular", "offset_readout_schedule"]
+
+
+def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
+    """Acquisition start, probe end and readout end [ns], for an offset-synthesized probe.
+
+    ``None`` if the rectangular probe does not end strictly within the acquisition, with
+    all events separated by at least :data:`MIN_WAIT`: it is then played from waveforms.
+    This includes a probe outlasting its readout, which is allowed: switching its offset
+    off would require instructions past the readout block.
+    """
+    if not isinstance(readout.probe.envelope, Rectangular):
+        return None
+    start = round(readout.time_of_flight)
+    probe_end = round(readout.probe.duration)
+    end = start + round(readout.acquisition.duration)
+    if min(start, probe_end - start, end - probe_end) < MIN_WAIT:
+        return None
+    return start, probe_end, end
 
 
 def is_offset_rectangular(
@@ -38,6 +56,9 @@ def is_offset_rectangular(
     A duration sweep is the only parameter that can change the offset-vs-waveform
     decision, since it affects the 8 ns threshold.
     """
+    if isinstance(pulse, Readout):
+        # readout duration sweeps are not supported, cf. `_process_readout`
+        return duration_sweep is None and offset_readout_schedule(pulse) is not None
     if not (isinstance(pulse, Pulse) and isinstance(pulse.envelope, Rectangular)):
         return False
     if duration_sweep is not None:

@@ -8,6 +8,7 @@ from qibolab._core.pulses.pulse import (
 )
 from qibolab._core.sweeper import Parameter
 
+from ..limits import MAX_WAIT, MIN_WAIT
 from ..q1asm.ast_ import (
     Acquire,
     AcquireWeighed,
@@ -23,6 +24,7 @@ from ..q1asm.ast_ import (
     SetAwgOffs,
     SetPhDelta,
     UpdParam,
+    Value,
     Wait,
     WaitSync,
 )
@@ -33,6 +35,7 @@ from .sweepers import (
     ParameterizedPulse,
     ParamRole,
     SweepSequence,
+    offset_readout_schedule,
     reset_instructions,
     update_instructions,
 )
@@ -75,6 +78,27 @@ def _play_pulse(
     )
 
 
+def _offset_amplitude(pulse: Pulse, params: set[Param]) -> tuple[Value, Value]:
+    """Arguments of the `set_awg_offs` switching on a rectangular pulse.
+
+    The rectangular pulse is played only on path-0 (the I-channel). The value of the
+    Q-channel signal is always 0.0.
+
+    `set_awg_offs` in Qblox expects both arguments of the same type (register or
+    immediate), therefore `zero` is assigned to match `amplitude`. See:
+    https://docs.qblox.com/en/main/products/qblox_instruments/q1/index.html#set_awg_offs-instt
+    """
+    amplitude_sweep = {p.role: p.reg for p in params if p.role is ParamRole.AMPLITUDE}
+    if amplitude_sweep:
+        # If the amplitude is swept, then pulse.amplitude is just a placeholder. The
+        # intended value is defined by the sweepers' range, and a register is then used
+        # in place of an immediate.
+        return amplitude_sweep[ParamRole.AMPLITUDE], Registers.zero.value
+    # If the amplitude is fixed, convert the normalized amplitude assigned to the
+    # pulse to units of set_awg_offs.
+    return int(convert(pulse.amplitude, Parameter.amplitude)), 0
+
+
 def _process_rectangular(pulse: Pulse, params: set[Param]) -> list[Lineable]:
     """Emit Q1ASM for a rectangular pulse using `set_awg_offs`.
 
@@ -93,25 +117,7 @@ def _process_rectangular(pulse: Pulse, params: set[Param]) -> list[Lineable]:
     """
 
     duration_sweep = {p.role: p.reg for p in params if p.role is ParamRole.DURATION}
-    amplitude_sweep = {p.role: p.reg for p in params if p.role is ParamRole.AMPLITUDE}
-
-    # The rectangular pulse is played only on path-0 (the I-channel). The value of the
-    # Q-channel signal is always 0.0.
-    #
-    # `set_awg_offs` in Qblox expects both arguments of the same type (register or
-    # immediate), therefore `zero` is assigned to match `amplitude`. See:
-    # https://docs.qblox.com/en/main/products/qblox_instruments/q1/index.html#set_awg_offs-instt
-    if amplitude_sweep:
-        # If the amplitude is swept, then pulse.amplitude is just a placeholder. The
-        # intended value is defined by the sweepers' range, and a register is then used
-        # in place of an immediate.
-        amplitude = amplitude_sweep[ParamRole.AMPLITUDE]
-        zero = Registers.zero.value
-    else:
-        # If the amplitude is fixed, convert the normalized amplitude assigned to the
-        # pulse to units of set_awg_offs.
-        amplitude = int(convert(pulse.amplitude, Parameter.amplitude))
-        zero = 0
+    amplitude, zero = _offset_amplitude(pulse, params)
 
     # The first `upd_param` below takes 4 ns so these don't have to be in the wait.
     # For swept durations the register values are already shifted by those 4 ns
@@ -242,6 +248,51 @@ def _process_acquisition(
     return [_acquire(acq, acq.duration)]
 
 
+def _timed(instruction: Instruction, duration: int) -> list[Instruction]:
+    """Set the duration of a real-time instruction, completing it with a wait if long."""
+    if duration <= MAX_WAIT:
+        return [instruction.model_copy(update={"duration": duration})]
+    return [
+        instruction.model_copy(update={"duration": MIN_WAIT}),
+        Wait(duration=duration - MIN_WAIT),
+    ]
+
+
+def _process_offset_readout(
+    pulse: Readout,
+    params: set[Param],
+    acquisitions: dict[MeasureId, AcquisitionSpec],
+) -> list[Lineable]:
+    """Emit Q1ASM for a readout whose rectangular probe is synthesized through offsets::
+
+        reset_ph
+        set_awg_offs <amp>, 0
+        upd_param    <tof>                        # probe on
+        acquire      0, bin, <probe - tof>        # acquisition start
+        set_awg_offs 0, 0
+        upd_param    <tof + acquisition - probe>  # probe off
+
+    The ``acquire`` lasts until the next instruction, thus the integration length is set
+    from the acquisition window, cf. :attr:`Q1Sequence.integration_length`.
+    """
+    schedule = offset_readout_schedule(pulse)
+    assert schedule is not None
+    start, probe_end, end = schedule
+    amplitude, zero = _offset_amplitude(pulse.probe, params)
+    # see `_process_readout` for the phase reset
+    return [
+        Line(instruction=ResetPh(), comment="phase reset"),
+        Line(
+            instruction=SetAwgOffs(value_0=amplitude, value_1=zero),
+            comment=f"id: 0x{pulse.id.hex[:5]}",
+        ),
+        *_timed(UpdParam(duration=MIN_WAIT), start),
+        *_timed(_acquire(acquisitions[pulse.id], MIN_WAIT), probe_end - start),
+        SetAwgOffs(value_0=0, value_1=0),
+        *_timed(UpdParam(duration=MIN_WAIT), end - probe_end),
+    ]
+
+
 def _process_readout(
     pulse: Readout,
     waveforms: WaveformIndices,
@@ -285,6 +336,8 @@ def play(
     if isinstance(pulse, Align):
         raise NotImplementedError("Align operation not yet supported by Qblox.")
     if isinstance(pulse, Readout):
+        if pulse.id in pulse_realization.offset_pulses:
+            return _process_offset_readout(pulse, params, acquisitions)
         return _process_readout(pulse, pulse_realization.waveform_indices, acquisitions)
     raise NotImplementedError(f"Instruction {type(pulse)} unsupported by Qblox driver.")
 

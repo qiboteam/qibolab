@@ -7,7 +7,7 @@ from pydantic import PlainSerializer, PlainValidator
 
 from qibolab._core.execution_parameters import ExecutionParameters
 from qibolab._core.identifier import ChannelId
-from qibolab._core.pulses import Align, Pulse, PulseLike, Readout
+from qibolab._core.pulses import Acquisition, Align, Pulse, PulseLike, Readout
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.serialize import Model
 from qibolab._core.sweeper import (
@@ -78,6 +78,8 @@ class Q1Sequence(Model):
         PlainSerializer(lambda p: p.asm()),
         PlainValidator(lambda p: p if isinstance(p, Program) else parse(p)),
     ]
+    integration_length: int | None = None
+    """Integration length [samples], from the acquisition windows."""
 
     @classmethod
     def from_pulses(
@@ -119,6 +121,7 @@ class Q1Sequence(Model):
             weighted=kernel is not None,
         )
         return cls(
+            integration_length=_integration_length(sequence),
             waveforms={k: w.waveform for k, w in waveform_specs.items()},
             weights=kernel_weights(kernel) if kernel is not None else {},
             acquisitions={k: a.acquisition for k, a in acquisitions_.items()},
@@ -246,23 +249,21 @@ def _check_no_offset_sweep_on_awg_offset_pulse_channel(
     sweeping the offset would violate this assumption.
     """
     duration_swept = swept_pulses(sweepers, {Parameter.duration})
-    swept_offset_channels = sorted(
-        {
-            ch
-            for parsweep in sweepers
-            for sweeper in parsweep
-            if sweeper.parameter is Parameter.offset and sweeper.channels
-            for ch in sweeper.channels
-        }
-    )
+    swept_offset_channels = {
+        ch
+        for parsweep in sweepers
+        for sweeper in parsweep
+        if sweeper.parameter is Parameter.offset and sweeper.channels
+        for ch in sweeper.channels
+    }
     if swept_offset_channels and any(
         is_offset_rectangular(pulse, duration_swept.get(pulse.id))
-        for ch in swept_offset_channels
-        for pulse in sequence.channel(ch)
+        for ch, pulse in sequence
+        if _effective_channels(ch, [pulse]) & swept_offset_channels
     ):
         raise ValueError(
             "Cannot sweep the offset of channel(s) "
-            f"{', '.join(swept_offset_channels)!r} while playing a rectangular pulse on "
+            f"{', '.join(sorted(swept_offset_channels))!r} while playing a rectangular pulse on "
             "it."
         )
 
@@ -333,3 +334,16 @@ def compile(
         )
         for ch in twpas
     }
+
+
+def _integration_length(sequence: Iterable[PulseLike]) -> int | None:
+    lengths = {
+        int(p.acquisition.duration if isinstance(p, Readout) else p.duration)
+        for p in sequence
+        if isinstance(p, (Readout, Acquisition))
+    }
+    if len(lengths) > 1:
+        raise NotImplementedError(
+            "Cannot acquire different lengths using the same sequencer."
+        )
+    return next(iter(lengths), None)
