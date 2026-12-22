@@ -439,7 +439,7 @@ def test_register_budget_matches_compiler(averaging_mode, ndimensions):
             ("0/drive", vz),
             ("1/drive", gaussian),
             ("1/drive", delay),
-            ("0/acquisition", Readout.from_probe(gaussian)),
+            ("0/acquisition", Readout.from_probe(gaussian.new())),
         ]
     )
     sweepers = normalize_sweepers(

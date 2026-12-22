@@ -283,13 +283,20 @@ def _check_no_pulses_on_twpas(
         )
 
 
-def _check_no_readout_duration_sweep(
+def _check_no_acquisition_duration_sweep(
     sequence: PulseSequence, sweepers: list[ParallelSweepers]
 ) -> None:
-    """Reject duration sweeps of readouts, which would be silently ignored."""
-    swept = swept_pulses(sweepers, {Parameter.duration})
-    if any(isinstance(p, Readout) and p.id in swept for _, p in sequence):
-        raise NotImplementedError("Readout durations can not be swept.")
+    """Reject duration sweeps of acquisitions, which would be silently ignored.
+
+    These include readouts, and the probes nested in them.
+    """
+    swept = swept_pulses(sweepers, {Parameter.duration}).keys()
+    if any(
+        (isinstance(p, Acquisition) and p.id in swept)
+        or (isinstance(p, Readout) and {p.id, p.probe.id} & swept)
+        for _, p in sequence
+    ):
+        raise NotImplementedError("Acquisition and readout durations can not be swept.")
 
 
 def compile(
@@ -311,7 +318,7 @@ def compile(
     ``kernels`` maps acquisition channels to their integration kernels, used to weight
     their acquisitions.
     """
-    _check_no_readout_duration_sweep(sequence, sweepers)
+    _check_no_acquisition_duration_sweep(sequence, sweepers)
     _check_no_offset_sweep_on_awg_offset_pulse_channel(sequence, sweepers)
     _check_no_pulses_on_twpas(sequence, twpas)
     duration = sequence.duration

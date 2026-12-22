@@ -133,10 +133,22 @@ def test_offset_sweep_on_probe_alias_is_rejected():
         _compile(_readout(), [[sweeper]], channel="q0/acquisition")
 
 
-def test_readout_duration_sweep_is_rejected():
-    readout = _readout()
+_READOUT = _readout()
+_ACQUISITION = Acquisition(duration=1000)
+
+
+@pytest.mark.parametrize(
+    "event,swept",
+    [
+        (_READOUT, _READOUT),
+        (_READOUT, _READOUT.probe),
+        (_ACQUISITION, _ACQUISITION),
+    ],
+    ids=["readout", "probe", "acquisition"],
+)
+def test_acquisition_duration_sweep_is_rejected(event, swept):
     sweeper = Sweeper(
-        parameter=Parameter.duration, values=np.array([400.0, 800.0]), pulses=[readout]
+        parameter=Parameter.duration, values=np.array([400.0, 800.0]), pulses=[swept]
     )
-    with pytest.raises(NotImplementedError, match="Readout durations"):
-        _compile(readout, [[sweeper]])
+    with pytest.raises(NotImplementedError, match="durations can not be swept"):
+        _compile(event, [[sweeper]])
