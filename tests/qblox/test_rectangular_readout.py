@@ -60,8 +60,13 @@ def _block(q1seq: Q1Sequence) -> list[Instr]:
     return instrs[start : end + 2]
 
 
-def test_readout_probe_is_synthesized_through_offsets():
-    q1seq = _compile(_readout())
+@pytest.mark.parametrize(
+    ("probe", "probe_end"),
+    # a probe as long as the acquisition is switched off right before the readout end
+    [(800, 800), (1000, 996)],
+)
+def test_readout_probe_is_synthesized_through_offsets(probe, probe_end):
+    q1seq = _compile(_readout(probe=probe))
     assert len(q1seq.waveforms) == 0
     assert not any(isinstance(i, Play) for i in _instructions(q1seq))
     # probe on, acquisition after the time of flight, probe off during the acquisition
@@ -70,8 +75,11 @@ def test_readout_probe_is_synthesized_through_offsets():
         SetAwgOffs(value_0=AMPLITUDE, value_1=0),
         UpdParam(duration=200),
     ]
-    assert isinstance(block[3], Acquire) and block[3].duration == 800
-    assert block[4:] == [SetAwgOffs(value_0=0, value_1=0), UpdParam(duration=200)]
+    assert isinstance(block[3], Acquire) and block[3].duration == probe_end - 200
+    assert block[4:] == [
+        SetAwgOffs(value_0=0, value_1=0),
+        UpdParam(duration=1000 - probe_end),
+    ]
     # the split `acquire` does not shorten the integration
     assert q1seq.integration_length == 1000
 
@@ -95,14 +103,11 @@ def test_long_readout_probe(probe):
     "readout",
     [
         _readout(envelope=Gaussian(rel_sigma=0.2)),
-        # the probe does not end strictly within the acquisition
+        # the probe ends before the acquisition starts
         _readout(probe=100),
-        _readout(probe=1200),
-        _readout(probe=2000),
         # events too close to be resolved by real-time instructions
         _readout(tof=0),
         _readout(tof=2),
-        _readout(probe=1198),
     ],
 )
 def test_readout_probe_played_from_waveform_memory(readout):

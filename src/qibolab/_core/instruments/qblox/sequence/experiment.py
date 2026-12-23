@@ -270,7 +270,7 @@ def _process_offset_readout(
         upd_param    <tof>                        # probe on
         acquire      0, bin, <probe - tof>        # acquisition start
         set_awg_offs 0, 0
-        upd_param    <tof + acquisition - probe>  # probe off
+        upd_param    <acquisition - probe>        # probe off
 
     The ``acquire`` lasts until the next instruction, thus the integration length is set
     from the acquisition window, cf. :attr:`Q1Sequence.integration_length`.
@@ -299,6 +299,14 @@ def _process_readout(
     acquisitions: dict[MeasureId, AcquisitionSpec],
 ):
     acq = acquisitions[pulse.id]
+    tof = int(pulse.time_of_flight)
+    # shortcut: probe and acquisition start have to fit the readout, since each event is
+    # compiled as a whole before the next one.
+    if acq.duration < max(tof + MIN_WAIT, round(pulse.probe.duration)):
+        raise ValueError(
+            f"The acquisition ({acq.duration} ns) can not be shorter than its probe "
+            f"({pulse.probe.duration:g} ns), nor than the time of flight ({tof} ns)."
+        )
     return [
         # zero the NCO phase at the probe start, such that the acquisition always starts
         # at phase `IF * time_of_flight`, compensated in `_scope`. Hardware demodulation
@@ -309,10 +317,8 @@ def _process_readout(
         # this also clears any phase accumulated through `set_ph_delta` on this
         # sequencer.
         Line(instruction=ResetPh(), comment="phase reset"),
-        _play_waveforms(pulse.probe, waveforms).update(
-            {"duration": int(pulse.time_of_flight)}
-        ),
-        _acquire(acq, int(pulse.acquisition.duration)),
+        _play_waveforms(pulse.probe, waveforms).update({"duration": tof}),
+        _acquire(acq, acq.duration - tof),
     ]
 
 

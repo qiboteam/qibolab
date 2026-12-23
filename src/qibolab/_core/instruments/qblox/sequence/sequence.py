@@ -299,6 +299,37 @@ def _check_no_acquisition_duration_sweep(
         raise NotImplementedError("Acquisition and readout durations can not be swept.")
 
 
+def _check_no_readout_during_acquisition(
+    sequence: PulseSequence, sweepers: list[ParallelSweepers]
+) -> None:
+    """Reject readouts starting during the previous acquisition on the same channel.
+
+    An acquisition ends one time of flight after its readout. Until then, the phase reset
+    of the following readout would rotate the signal still being acquired.
+    """
+    swept = swept_pulses(sweepers, {Parameter.duration})
+    for ch, pulses in sequence.by_channel.items():
+        elapsed = float("inf")
+        for p in pulses:
+            if isinstance(p, Readout):
+                if elapsed < p.time_of_flight:
+                    raise ValueError(
+                        f"Readouts on {ch} have to be at least one time of flight "
+                        f"({p.time_of_flight:g} ns) apart, but only {elapsed:g} ns found."
+                    )
+                elapsed = 0
+            elif p.id in swept:
+                elapsed += min(np.arange(*swept[p.id].irange))
+            elif not isinstance(p, Align):
+                elapsed += p.duration
+
+
+def max_time_of_flight(sequence: PulseSequence) -> float:
+    return max(
+        (p.time_of_flight for _, p in sequence if isinstance(p, Readout)), default=0
+    )
+
+
 def compile(
     sequence: PulseSequence,
     sweepers: list[ParallelSweepers],
@@ -319,9 +350,11 @@ def compile(
     their acquisitions.
     """
     _check_no_acquisition_duration_sweep(sequence, sweepers)
+    _check_no_readout_during_acquisition(sequence, sweepers)
     _check_no_offset_sweep_on_awg_offset_pulse_channel(sequence, sweepers)
     _check_no_pulses_on_twpas(sequence, twpas)
-    duration = sequence.duration
+    # acquisitions end one time of flight after their readouts: keep them in the shot
+    duration = sequence.duration + max_time_of_flight(sequence)
     sweeper_channels = {ch: [] for ch in swept_channels(sweepers)}
     return {
         ch: Q1Sequence.from_pulses(

@@ -44,6 +44,7 @@ from .log import Logger
 from .platform import ClusterMap, build_channels
 from .results import AcquiredData, extract, integration_lengths
 from .sequence import Q1Sequence, compile
+from .sequence.sequence import max_time_of_flight
 from .twpa import max_output_attenuation, twpa_attenuation_and_offset
 from .utils import (
     batch_shots,
@@ -735,7 +736,9 @@ def _compute_duration(
     # It should be checked with Qblox if the sync time can indeed be of the
     # order of 900 ns.
     wait_sync_duration = 900
-    return options.estimate_duration([ps], sweepers, overhead=wait_sync_duration)
+    return options.estimate_duration(
+        [ps], sweepers, overhead=wait_sync_duration + max_time_of_flight(ps)
+    )
 
 
 def _add_time_of_flight(
