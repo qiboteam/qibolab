@@ -21,11 +21,12 @@ from qibolab._core.sweeper import ParallelSweepers, Parameter, Range, Sweeper
 
 from ..limits import MIN_WAIT
 from .asm import MAX_PARAM, _validate_sweeper_value, convert
+from .readout import QbloxReadout
 
 __all__ = ["is_offset_rectangular", "offset_readout_schedule"]
 
 
-def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
+def offset_readout_schedule(readout: QbloxReadout) -> tuple[int, int, int] | None:
     """Acquisition start, probe end and readout end [ns], for an offset-synthesized probe.
 
     ``None`` if the events are not separated by at least :data:`MIN_WAIT`: the probe is

@@ -9,6 +9,7 @@ from qibolab._core.execution_parameters import (
 from qibolab._core.identifier import ChannelId
 from qibolab._core.instruments.qblox import batching, cluster
 from qibolab._core.instruments.qblox.q1asm.ast_ import Register
+from qibolab._core.instruments.qblox.sequence.readout import QbloxReadout
 from qibolab._core.instruments.qblox.sequence.sequence import compile
 from qibolab._core.pulses import (
     Acquisition,
@@ -16,7 +17,6 @@ from qibolab._core.pulses import (
     Gaussian,
     Pulse,
     PulseLike,
-    Readout,
     Rectangular,
     VirtualZ,
 )
@@ -439,7 +439,14 @@ def test_register_budget_matches_compiler(averaging_mode, ndimensions):
             ("0/drive", vz),
             ("1/drive", gaussian),
             ("1/drive", delay),
-            ("0/acquisition", Readout.from_probe(gaussian.new())),
+            (
+                "0/acquisition",
+                QbloxReadout(
+                    probe=gaussian.new(),
+                    acquisition=Acquisition(duration=gaussian.duration),
+                    time_of_flight=0,
+                ),
+            ),
         ]
     )
     sweepers = normalize_sweepers(

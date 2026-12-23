@@ -12,6 +12,7 @@ from qibolab._core.instruments.qblox.q1asm.ast_ import (
     Play,
     ResetPh,
 )
+from qibolab._core.instruments.qblox.sequence.readout import QbloxReadout
 from qibolab._core.instruments.qblox.sequence.sequence import compile
 from qibolab._core.pulses import Acquisition, Delay, Gaussian, Pulse, Readout
 from qibolab._core.sequence import PulseSequence
@@ -27,7 +28,7 @@ def _pulse(duration):
 
 
 def _readout(probe=900, acquisition=1000):
-    return Readout(
+    return QbloxReadout(
         probe=_pulse(probe),
         acquisition=Acquisition(duration=acquisition),
         time_of_flight=300,
@@ -104,8 +105,8 @@ def test_sequences_played_together_wait_for_the_end_of_the_acquisition():
     """The relaxation time in between starts when the last acquisition ends."""
     [sequence] = _batch_sequences(
         [
-            PulseSequence([("0/acquisition", _readout())]),
-            PulseSequence([("0/acquisition", _readout())]),
+            PulseSequence([("0/acquisition", Readout.from_probe(_pulse(1000)))]),
+            PulseSequence([("0/acquisition", Readout.from_probe(_pulse(1000)))]),
         ],
         sweepers=[],
         options=OPTIONS,

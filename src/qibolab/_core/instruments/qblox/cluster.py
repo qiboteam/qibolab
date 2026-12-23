@@ -44,6 +44,7 @@ from .log import Logger
 from .platform import ClusterMap, build_channels
 from .results import AcquiredData, extract, integration_lengths
 from .sequence import Q1Sequence, compile
+from .sequence.readout import QbloxReadout
 from .sequence.sequence import max_time_of_flight
 from .twpa import max_output_attenuation, twpa_attenuation_and_offset
 from .utils import (
@@ -750,10 +751,9 @@ def _add_time_of_flight(
                 ch,
                 ev
                 if not isinstance(ev, Readout)
-                else ev.model_copy(
-                    update={
-                        "time_of_flight": time_of_flight(configs[ch], latencies[ch])
-                    }
+                else QbloxReadout(
+                    **dict(ev),
+                    time_of_flight=time_of_flight(configs[ch], latencies[ch]),
                 ),
             )
             for ch, ev in sequence

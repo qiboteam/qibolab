@@ -30,6 +30,7 @@ from ..q1asm.ast_ import (
 )
 from .acquisition import AcquisitionSpec, MeasureId
 from .asm import Registers, convert
+from .readout import QbloxReadout
 from .sweepers import (
     Param,
     ParameterizedPulse,
@@ -259,7 +260,7 @@ def _timed(instruction: Instruction, duration: int) -> list[Instruction]:
 
 
 def _process_offset_readout(
-    pulse: Readout,
+    pulse: QbloxReadout,
     params: set[Param],
     acquisitions: dict[MeasureId, AcquisitionSpec],
 ) -> list[Lineable]:
@@ -294,7 +295,7 @@ def _process_offset_readout(
 
 
 def _process_readout(
-    pulse: Readout,
+    pulse: QbloxReadout,
     waveforms: WaveformIndices,
     acquisitions: dict[MeasureId, AcquisitionSpec],
 ):

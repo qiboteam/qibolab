@@ -17,9 +17,10 @@ from qibolab._core.instruments.qblox.q1asm.ast_ import (
     UpdParam,
     Wait,
 )
+from qibolab._core.instruments.qblox.sequence.readout import QbloxReadout
 from qibolab._core.instruments.qblox.sequence.sequence import Q1Sequence, compile
 from qibolab._core.instruments.qblox.validate import validate_sequence
-from qibolab._core.pulses import Acquisition, Gaussian, Pulse, Readout, Rectangular
+from qibolab._core.pulses import Acquisition, Gaussian, Pulse, Rectangular
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import Parameter, Sweeper
 
@@ -27,7 +28,7 @@ AMPLITUDE = 16383
 """`set_awg_offs` immediate of a 0.5 amplitude."""
 
 
-def _compile(readout: Readout, sweepers=None, channel="ch1") -> Q1Sequence:
+def _compile(readout: QbloxReadout, sweepers=None, channel="ch1") -> Q1Sequence:
     options = ExecutionParameters(nshots=1, relaxation_time=100)
     return compile(
         PulseSequence([(channel, readout)]),
@@ -42,12 +43,12 @@ def _instructions(q1seq: Q1Sequence) -> list[Instr]:
     return [line.instruction for line in q1seq.program.lines]
 
 
-def _readout(probe=1000, acquisition=1000, tof=200, envelope=None) -> Readout:
-    readout = Readout(
+def _readout(probe=1000, acquisition=1000, tof=200, envelope=None) -> QbloxReadout:
+    return QbloxReadout(
         probe=Pulse(duration=probe, amplitude=0.5, envelope=envelope or Rectangular()),
         acquisition=Acquisition(duration=acquisition),
+        time_of_flight=tof,
     )
-    return readout.model_copy(update={"time_of_flight": tof})
 
 
 def _block(q1seq: Q1Sequence) -> list[Instr]:
