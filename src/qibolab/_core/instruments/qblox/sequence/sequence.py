@@ -304,7 +304,7 @@ def _check_no_readout_during_acquisition(
 ) -> None:
     """Reject readouts starting during the previous acquisition on the same channel.
 
-    An acquisition ends one time of flight after its readout. Until then, the phase reset
+    An acquisition lasts up to one time of flight after its readout, and the phase reset
     of the following readout would rotate the signal still being acquired.
     """
     swept = swept_pulses(sweepers, {Parameter.duration})
@@ -353,7 +353,7 @@ def compile(
     _check_no_readout_during_acquisition(sequence, sweepers)
     _check_no_offset_sweep_on_awg_offset_pulse_channel(sequence, sweepers)
     _check_no_pulses_on_twpas(sequence, twpas)
-    # acquisitions end one time of flight after their readouts: keep them in the shot
+    # include the acquisitions, lasting up to one time of flight after their readouts
     duration = sequence.duration + max_time_of_flight(sequence)
     sweeper_channels = {ch: [] for ch in swept_channels(sweepers)}
     return {

@@ -72,6 +72,23 @@ def test_time_of_flight_only_delays_the_acquisition(kernels):
     assert _times(readout, ResetPh)[:2] == probes
 
 
+def test_acquisition_can_be_shorter_than_its_probe():
+    """E.g. to skip the ring up, through the delay, without including the ring down."""
+    sequence = PulseSequence(
+        [
+            ("0/acquisition", _readout(probe=1000, acquisition=800)),
+            ("0/acquisition", Delay(duration=300)),
+            ("0/acquisition", _readout(probe=1000, acquisition=800)),
+        ]
+    )
+    readout = _compile(sequence)["0/acquisition"]
+
+    assert readout.integration_length == 800
+    # the first probe is played until its end
+    assert _times(readout, Play) == [0, 1300]
+    assert _times(readout, Acquire) == [300, 1600]
+
+
 def test_shot_waits_for_the_end_of_the_acquisition():
     sequence = PulseSequence([("0/acquisition", _readout())])
     readout = _compile(sequence)["0/acquisition"]
@@ -86,10 +103,6 @@ def test_shot_waits_for_the_end_of_the_acquisition():
         (
             PulseSequence([("0/acquisition", _readout(probe=100, acquisition=300))]),
             "time of flight",
-        ),
-        (
-            PulseSequence([("0/acquisition", _readout(probe=1001))]),
-            "shorter than its probe",
         ),
         (
             PulseSequence(

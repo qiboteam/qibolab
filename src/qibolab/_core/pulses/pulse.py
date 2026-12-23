@@ -176,8 +176,8 @@ class Readout(_PulseLike):
 
     @property
     def duration(self) -> float:
-        """Duration in ns."""
-        return self.acquisition.duration
+        """Duration in ns, including both the probe and the acquisition."""
+        return max(self.probe.duration, self.acquisition.duration)
 
     @property
     def id(self) -> PulseId:

@@ -29,14 +29,14 @@ def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
     """Acquisition start, probe end and readout end [ns], for an offset-synthesized probe.
 
     ``None`` if the events are not separated by at least :data:`MIN_WAIT`: the probe is
-    then played from waveforms. Only a probe lasting until the end of the acquisition is
+    then played from waveforms. Only a probe lasting until the end of the readout is
     instead switched off up to :data:`MIN_WAIT` early, to do it within the readout.
     """
     if not isinstance(readout.probe.envelope, Rectangular):
         return None
     start = round(readout.time_of_flight)
     probe_end = round(readout.probe.duration)
-    end = round(readout.acquisition.duration)
+    end = round(readout.duration)
     if 0 <= end - probe_end < MIN_WAIT:
         probe_end = end - MIN_WAIT
     if min(start, probe_end - start, end - probe_end) < MIN_WAIT:

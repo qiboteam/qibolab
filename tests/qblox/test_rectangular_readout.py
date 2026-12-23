@@ -61,11 +61,11 @@ def _block(q1seq: Q1Sequence) -> list[Instr]:
 
 
 @pytest.mark.parametrize(
-    ("probe", "probe_end"),
-    # a probe as long as the acquisition is switched off right before the readout end
-    [(800, 800), (1000, 996)],
+    ("probe", "acquire", "off"),
+    # a probe lasting until the readout end is switched off right before it
+    [(800, 600, 200), (1000, 796, 4), (1200, 996, 4)],
 )
-def test_readout_probe_is_synthesized_through_offsets(probe, probe_end):
+def test_readout_probe_is_synthesized_through_offsets(probe, acquire, off):
     q1seq = _compile(_readout(probe=probe))
     assert len(q1seq.waveforms) == 0
     assert not any(isinstance(i, Play) for i in _instructions(q1seq))
@@ -75,11 +75,8 @@ def test_readout_probe_is_synthesized_through_offsets(probe, probe_end):
         SetAwgOffs(value_0=AMPLITUDE, value_1=0),
         UpdParam(duration=200),
     ]
-    assert isinstance(block[3], Acquire) and block[3].duration == probe_end - 200
-    assert block[4:] == [
-        SetAwgOffs(value_0=0, value_1=0),
-        UpdParam(duration=1000 - probe_end),
-    ]
+    assert isinstance(block[3], Acquire) and block[3].duration == acquire
+    assert block[4:] == [SetAwgOffs(value_0=0, value_1=0), UpdParam(duration=off)]
     # the split `acquire` does not shorten the integration
     assert q1seq.integration_length == 1000
 
