@@ -309,19 +309,20 @@ def _check_no_readout_during_acquisition(
     """
     swept = swept_pulses(sweepers, {Parameter.duration})
     for ch, pulses in sequence.by_channel.items():
-        elapsed = float("inf")
+        remaining = 0
         for p in pulses:
             if isinstance(p, Readout):
-                if elapsed < p.time_of_flight:
+                if remaining > 0:
                     raise ValueError(
-                        f"Readouts on {ch} have to be at least one time of flight "
-                        f"({p.time_of_flight:g} ns) apart, but only {elapsed:g} ns found."
+                        f"A readout on {ch} starts {remaining:g} ns before the end of the "
+                        "previous acquisition. Add a delay after the readout, e.g. in the "
+                        "`MZ` native gate."
                     )
-                elapsed = 0
+                remaining = p.time_of_flight + p.acquisition.duration - p.duration
             elif p.id in swept:
-                elapsed += min(np.arange(*swept[p.id].irange))
+                remaining -= min(np.arange(*swept[p.id].irange))
             elif not isinstance(p, Align):
-                elapsed += p.duration
+                remaining -= p.duration
 
 
 def max_time_of_flight(sequence: PulseSequence) -> float:

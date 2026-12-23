@@ -3,7 +3,9 @@
 import numpy as np
 import pytest
 
+from qibolab._core.components import AcquisitionConfig
 from qibolab._core.execution_parameters import AcquisitionType, ExecutionParameters
+from qibolab._core.instruments.qblox.cluster import _batch_sequences
 from qibolab._core.instruments.qblox.q1asm.ast_ import (
     Acquire,
     AcquireWeighed,
@@ -77,7 +79,8 @@ def test_acquisition_can_be_shorter_than_its_probe():
     sequence = PulseSequence(
         [
             ("0/acquisition", _readout(probe=1000, acquisition=800)),
-            ("0/acquisition", Delay(duration=300)),
+            # the acquisition lasts from 300 to 1100 ns
+            ("0/acquisition", Delay(duration=100)),
             ("0/acquisition", _readout(probe=1000, acquisition=800)),
         ]
     )
@@ -85,8 +88,8 @@ def test_acquisition_can_be_shorter_than_its_probe():
 
     assert readout.integration_length == 800
     # the first probe is played until its end
-    assert _times(readout, Play) == [0, 1300]
-    assert _times(readout, Acquire) == [300, 1600]
+    assert _times(readout, Play) == [0, 1100]
+    assert _times(readout, Acquire) == [300, 1400]
 
 
 def test_shot_waits_for_the_end_of_the_acquisition():
@@ -95,6 +98,28 @@ def test_shot_waits_for_the_end_of_the_acquisition():
     # the phase is also reset at the end of the shot
     shot_end = _times(readout, ResetPh)[-1]
     assert shot_end == 300 + 1000 + OPTIONS.relaxation_time
+
+
+def test_sequences_played_together_wait_for_the_end_of_the_acquisition():
+    """The relaxation time in between starts when the last acquisition ends."""
+    [sequence] = _batch_sequences(
+        [
+            PulseSequence([("0/acquisition", _readout())]),
+            PulseSequence([("0/acquisition", _readout())]),
+        ],
+        sweepers=[],
+        options=OPTIONS,
+        qcm_channels=set(),
+        qrm_channels={"0/acquisition"},
+        configs={"0/acquisition": AcquisitionConfig(delay=300, smearing=0)},
+        latencies={"0/acquisition": 40},
+    )
+    readout = _compile(sequence)["0/acquisition"]
+    time_of_flight = 300 + 40
+    assert _times(readout, Play) == [
+        0,
+        time_of_flight + 1000 + OPTIONS.relaxation_time,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -112,7 +137,7 @@ def test_shot_waits_for_the_end_of_the_acquisition():
                     ("0/acquisition", _readout()),
                 ]
             ),
-            "one time of flight",
+            "previous acquisition",
         ),
     ],
 )
@@ -135,5 +160,5 @@ def test_shortest_swept_delay_has_to_separate_readouts():
         return [[Sweeper(parameter=Parameter.duration, range=values, pulses=[delay])]]
 
     _compile(sequence, sweep(300, 1000, 100))
-    with pytest.raises(ValueError, match="one time of flight"):
+    with pytest.raises(ValueError, match="previous acquisition"):
         _compile(sequence, sweep(296, 1000, 100))

@@ -305,8 +305,8 @@ def _process_readout(
     # compiled as a whole before the next one.
     if duration < tof + MIN_WAIT:
         raise ValueError(
-            f"The readout ({duration} ns) can not be shorter than the time of flight "
-            f"({tof} ns)."
+            f"The readout ({duration} ns) has to be at least {MIN_WAIT} ns longer than the "
+            f"time of flight ({tof} ns)."
         )
     return [
         # zero the NCO phase at the probe start, such that the acquisition always starts

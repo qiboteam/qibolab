@@ -35,11 +35,9 @@ def offset_readout_schedule(readout: Readout) -> tuple[int, int, int] | None:
     if not isinstance(readout.probe.envelope, Rectangular):
         return None
     start = round(readout.time_of_flight)
-    probe_end = round(readout.probe.duration)
     end = round(readout.duration)
-    if 0 <= end - probe_end < MIN_WAIT:
-        probe_end = end - MIN_WAIT
-    if min(start, probe_end - start, end - probe_end) < MIN_WAIT:
+    probe_end = min(round(readout.probe.duration), end - MIN_WAIT)
+    if min(start, probe_end - start) < MIN_WAIT:
         return None
     return start, probe_end, end
 

@@ -770,6 +770,7 @@ def _batch_sequences(
     configs: Configs,
     latencies: dict[ChannelId, int],
 ) -> list[PulseSequence]:
+    sequences = [_add_time_of_flight(ps, configs, latencies) for ps in sequences]
     batched_seqs = (
         batch_sequences_by_cluster_memory_limits(
             sequences, sweepers, options, qcm_channels, qrm_channels
@@ -777,10 +778,7 @@ def _batch_sequences(
         if options.acquisition_type is not AcquisitionType.RAW
         else sequences
     )
-    return [
-        _add_time_of_flight(b, configs, latencies).align_to_delays()
-        for b in batched_seqs
-    ]
+    return [b.align_to_delays() for b in batched_seqs]
 
 
 def _merge_phases_if_no_phase_sweeper(
