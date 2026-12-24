@@ -30,6 +30,7 @@ from ..q1asm.ast_ import (
 )
 from .acquisition import AcquisitionSpec, MeasureId
 from .asm import Registers, convert
+from .readout import QbloxReadout
 from .sweepers import (
     Param,
     ParameterizedPulse,
@@ -259,7 +260,7 @@ def _timed(instruction: Instruction, duration: int) -> list[Instruction]:
 
 
 def _process_offset_readout(
-    pulse: Readout,
+    pulse: QbloxReadout,
     params: set[Param],
     acquisitions: dict[MeasureId, AcquisitionSpec],
 ) -> list[Lineable]:
@@ -270,7 +271,7 @@ def _process_offset_readout(
         upd_param    <tof>                        # probe on
         acquire      0, bin, <probe - tof>        # acquisition start
         set_awg_offs 0, 0
-        upd_param    <tof + acquisition - probe>  # probe off
+        upd_param    <readout - probe>            # probe off
 
     The ``acquire`` lasts until the next instruction, thus the integration length is set
     from the acquisition window, cf. :attr:`Q1Sequence.integration_length`.
@@ -294,11 +295,20 @@ def _process_offset_readout(
 
 
 def _process_readout(
-    pulse: Readout,
+    pulse: QbloxReadout,
     waveforms: WaveformIndices,
     acquisitions: dict[MeasureId, AcquisitionSpec],
 ):
     acq = acquisitions[pulse.id]
+    tof = int(pulse.time_of_flight)
+    duration = int(pulse.duration)
+    # shortcut: the acquisition start has to fit the readout, since each event is
+    # compiled as a whole before the next one.
+    if duration < tof + MIN_WAIT:
+        raise ValueError(
+            f"The readout ({duration} ns) has to be at least {MIN_WAIT} ns longer than the "
+            f"time of flight ({tof} ns)."
+        )
     return [
         # zero the NCO phase at the probe start, such that the acquisition always starts
         # at phase `IF * time_of_flight`, compensated in `_scope`. Hardware demodulation
@@ -309,10 +319,8 @@ def _process_readout(
         # this also clears any phase accumulated through `set_ph_delta` on this
         # sequencer.
         Line(instruction=ResetPh(), comment="phase reset"),
-        _play_waveforms(pulse.probe, waveforms).update(
-            {"duration": int(pulse.time_of_flight)}
-        ),
-        _acquire(acq, int(pulse.acquisition.duration)),
+        _play_waveforms(pulse.probe, waveforms).update({"duration": tof}),
+        _acquire(acq, duration - tof),
     ]
 
 

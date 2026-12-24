@@ -4,6 +4,7 @@ import math
 from collections import Counter
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from qibolab import Delay
 from qibolab._core.execution_parameters import ExecutionParameters
@@ -20,7 +21,7 @@ from .limits import (
     SEQUENCER_REGISTERS,
 )
 from .sequence.asm import Registers
-from .sequence.sequence import _effective_channels
+from .sequence.sequence import _effective_channels, max_time_of_flight
 from .sequence.sweepers import _registers
 from .utils import per_shot_memory
 
@@ -338,12 +339,14 @@ def _merge_batch_sequences(
     for batch in batches:
         # copy to avoid mutating the input pulse sequence
         batched = batch[0].copy()
-        for ps in batch[1:]:
+        for previous, ps in pairwise(batch):
             # Place a Delay with the duration of the relaxation time between each
-            # sequence. The pipe operation aligns all channels so we only have to add
-            # the Delay to a single channel
+            # sequence, starting from the end of the last acquisition. The pipe
+            # operation aligns all channels so we only have to add the Delay to a single
+            # channel
             assert options.relaxation_time is not None
-            batched |= [(ps[0][0], Delay(duration=options.relaxation_time))]
+            pause = max_time_of_flight(previous) + options.relaxation_time
+            batched |= [(ps[0][0], Delay(duration=pause))]
             batched |= ps
         merged_batches.append(batched)
     return merged_batches

@@ -44,6 +44,8 @@ from .log import Logger
 from .platform import ClusterMap, build_channels
 from .results import AcquiredData, extract, integration_lengths
 from .sequence import Q1Sequence, compile
+from .sequence.readout import QbloxReadout
+from .sequence.sequence import max_time_of_flight
 from .twpa import max_output_attenuation, twpa_attenuation_and_offset
 from .utils import (
     batch_shots,
@@ -735,7 +737,9 @@ def _compute_duration(
     # It should be checked with Qblox if the sync time can indeed be of the
     # order of 900 ns.
     wait_sync_duration = 900
-    return options.estimate_duration([ps], sweepers, overhead=wait_sync_duration)
+    return options.estimate_duration(
+        [ps], sweepers, overhead=wait_sync_duration + max_time_of_flight(ps)
+    )
 
 
 def _add_time_of_flight(
@@ -747,10 +751,9 @@ def _add_time_of_flight(
                 ch,
                 ev
                 if not isinstance(ev, Readout)
-                else ev.model_copy(
-                    update={
-                        "time_of_flight": time_of_flight(configs[ch], latencies[ch])
-                    }
+                else QbloxReadout(
+                    **dict(ev),
+                    time_of_flight=time_of_flight(configs[ch], latencies[ch]),
                 ),
             )
             for ch, ev in sequence
@@ -767,6 +770,7 @@ def _batch_sequences(
     configs: Configs,
     latencies: dict[ChannelId, int],
 ) -> list[PulseSequence]:
+    sequences = [_add_time_of_flight(ps, configs, latencies) for ps in sequences]
     batched_seqs = (
         batch_sequences_by_cluster_memory_limits(
             sequences, sweepers, options, qcm_channels, qrm_channels
@@ -774,10 +778,7 @@ def _batch_sequences(
         if options.acquisition_type is not AcquisitionType.RAW
         else sequences
     )
-    return [
-        _add_time_of_flight(b, configs, latencies).align_to_delays()
-        for b in batched_seqs
-    ]
+    return [b.align_to_delays() for b in batched_seqs]
 
 
 def _merge_phases_if_no_phase_sweeper(
