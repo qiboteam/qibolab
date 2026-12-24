@@ -140,9 +140,19 @@ def test_sequences_played_together_wait_for_the_end_of_the_acquisition():
             ),
             "previous acquisition",
         ),
+        (
+            PulseSequence(
+                [
+                    ("0/acquisition", _readout()),
+                    ("0/acquisition", Delay(duration=299)),
+                    ("0/acquisition", Acquisition(duration=1000)),
+                ]
+            ),
+            "previous acquisition",
+        ),
     ],
 )
-def test_readouts_which_do_not_fit_are_rejected(sequence, error):
+def test_measurements_which_do_not_fit_are_rejected(sequence, error):
     with pytest.raises(ValueError, match=error):
         _compile(sequence)
 

@@ -302,23 +302,28 @@ def _check_no_acquisition_duration_sweep(
 def _check_no_readout_during_acquisition(
     sequence: PulseSequence, sweepers: list[ParallelSweepers]
 ) -> None:
-    """Reject readouts starting during the previous acquisition on the same channel.
+    """Reject measurements starting during the previous acquisition on the same channel.
 
     An acquisition lasts up to one time of flight after its readout, and the phase reset
-    of the following readout would rotate the signal still being acquired.
+    of a following readout would rotate the signal still being acquired.
+
+    Swept delays always count at their shortest value, even if swept together.
     """
     swept = swept_pulses(sweepers, {Parameter.duration})
     for ch, pulses in sequence.by_channel.items():
         remaining = 0
         for p in pulses:
-            if isinstance(p, Readout):
+            if isinstance(p, (Readout, Acquisition)):
                 if remaining > 0:
                     raise ValueError(
-                        f"A readout on {ch} starts {remaining:g} ns before the end of the "
-                        "previous acquisition. Add a delay after the readout, e.g. in the "
-                        "`MZ` native gate."
+                        f"On {ch}, a new {p.kind} starts {remaining:g} ns before the end of "
+                        "the previous acquisition. Add a delay in between."
                     )
-                remaining = p.time_of_flight + p.acquisition.duration - p.duration
+                remaining = (
+                    p.time_of_flight + p.acquisition.duration - p.duration
+                    if isinstance(p, Readout)
+                    else 0
+                )
             elif p.id in swept:
                 remaining -= min(np.arange(*swept[p.id].irange))
             elif not isinstance(p, Align):
