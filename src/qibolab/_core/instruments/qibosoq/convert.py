@@ -218,23 +218,27 @@ def _(
     ordered_sequence, _ = order_pulse_sequence(sequence)
 
     ch_vz_phases = {}
+    # relative start of the skipped virtual gates, to be added to the next pulse
+    skipped = 0.0
 
     for ch, pulse, rst in ordered_sequence:
         if ch not in ch_vz_phases:
             ch_vz_phases[ch] = 0.0
         if isinstance(pulse, VirtualZ):
             ch_vz_phases[ch] += pulse.phase
+            skipped += rst
             continue
 
         pulse = convert(
             pulse,
-            rst * nano / micro,
+            (skipped + rst) * nano / micro,
             ch,
             channels,
             sampling_rate,
             configs,
             ch_vz_phases[ch],
         )
+        skipped = 0.0
         pulse_dict = asdict(pulse)
         list_sequence.append(pulse_dict)
 
