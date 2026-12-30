@@ -177,9 +177,10 @@ class Param(Model):
             _validate_sweeper_value(value, kind)
         if role is ParamRole.DURATION:
             waits = np.arange(start_, stop, step) - shift
-            if np.any((0 < waits) & (waits < MIN_WAIT)):
+            if np.any((0 != waits) & (waits < MIN_WAIT)):
+                operation = "delays" if shift == 0 else "pulses"
                 raise ValueError(
-                    f"Swept waits between 0 and {MIN_WAIT} ns cannot be realized."
+                    f"Swept durations must be exactly {shift} ns or at least {MIN_WAIT + shift} ns for {operation}."
                 )
         return cls(
             reg=Register(number=0),

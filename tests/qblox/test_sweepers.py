@@ -1,6 +1,7 @@
 import pytest
 
 from qibolab._core.instruments.qblox.sequence.sweepers import Param, ParamRole
+from qibolab._core.pulses import Pulse, Rectangular
 from qibolab._core.sweeper import Parameter
 
 
@@ -37,5 +38,19 @@ def test_param_from_range_wait(irange):
 
 @pytest.mark.parametrize("irange", [(1, 10, 1), (0, 10, 2)])
 def test_param_from_range_short_wait(irange):
-    with pytest.raises(ValueError, match="cannot be realized"):
+    with pytest.raises(ValueError, match="at least 4 ns for delays"):
         Param.from_range(irange, Parameter.duration, ParamRole.DURATION, None, None)
+
+
+def test_param_from_range_short_pulse_duration():
+    pulse = Pulse(duration=4, amplitude=0.1, envelope=Rectangular())
+    # here the progression is (4, 8, 12, ...), all accepted values
+    # since they all imply either no wait instruction at all or
+    # with waiting times >= 4 ns
+    Param.from_range((4, 20, 4), Parameter.duration, ParamRole.DURATION, pulse, None)
+    # here the progression is (4, 6, 8, ...) and 6 is not allowed because it
+    # will imply a wait 2 ns long, which is not possible
+    with pytest.raises(ValueError, match="at least 8 ns for pulses"):
+        Param.from_range(
+            (4, 20, 2), Parameter.duration, ParamRole.DURATION, pulse, None
+        )
