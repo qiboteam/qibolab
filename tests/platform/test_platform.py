@@ -17,7 +17,7 @@ from qibolab._core.native import SingleQubitNatives, TwoQubitNatives
 from qibolab._core.parameters import NativeGates, Parameters, update_configs
 from qibolab._core.platform import Platform
 from qibolab._core.platform.platform import PARAMETERS
-from qibolab._core.pulses import Delay
+from qibolab._core.pulses import Conditional, Delay
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.serialize import replace
 from qibolab.platform import create_platform
@@ -83,6 +83,18 @@ def test_unknown_channel_raises_helpful_error():
         ValueError, match=r"Unknown channel\(s\) in pulse sequence: missing/channel"
     ):
         platform.execute([sequence])
+
+
+def test_conditional():
+    """The dummy accepts a Conditional, ignoring the condition."""
+    platform = create_platform("dummy")
+    natives = platform.natives.single_qubit[0]
+    ((acquisition, readout),), ((drive, pulse),) = natives.MZ(), natives.RX()
+    cond = Conditional(readout=readout, pulses=[pulse], acquisition=acquisition)
+    sequence = PulseSequence([(drive, cond)])
+
+    results = platform.execute([sequence], nshots=10)
+    assert list(results) == [readout.id]
 
 
 def test_update_configs(platform):

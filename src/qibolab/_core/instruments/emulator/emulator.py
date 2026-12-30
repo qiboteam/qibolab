@@ -19,6 +19,7 @@ from qibolab._core.execution_parameters import AveragingMode, ExecutionParameter
 from qibolab._core.identifier import Result
 from qibolab._core.instruments.abstract import Controller
 from qibolab._core.pulses import (
+    Conditional,
     Delay,
     Pulse,
     PulseLike,
@@ -147,6 +148,10 @@ class EmulatorController(Controller):
         options: ExecutionParameters,
         sweepers: list[ParallelSweepers],
     ) -> dict[int, Result]:
+        if any(isinstance(p, Conditional) for seq in sequences for _, p in seq):
+            raise NotImplementedError(
+                "Conditional playback is not supported by the emulator."
+            )
 
         if (
             options.averaging_mode is AveragingMode.SINGLESHOT

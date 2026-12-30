@@ -12,7 +12,7 @@ from pydantic_core import core_schema
 from qibolab._core.pulses.pulse import PulseId, VirtualZ
 
 from .identifier import ChannelId
-from .pulses import Acquisition, Align, Delay, Pulse, PulseLike, Readout
+from .pulses import Acquisition, Align, Conditional, Delay, Pulse, PulseLike, Readout
 
 __all__ = ["PulseSequence"]
 
@@ -22,6 +22,16 @@ ALIGN: ChannelId = "align"
 InputOps = Readout | Acquisition
 
 _adapted_sequence = TypeAdapter(list[_Element])
+
+
+def _occupied_channels(channel: ChannelId, pulse: PulseLike) -> tuple[ChannelId, ...]:
+    """Channels occupied by ``pulse``, placed on ``channel``.
+
+    A :class:`Conditional` also occupies its acquisition channel.
+    """
+    if isinstance(pulse, Conditional):
+        return (channel, pulse.acquisition)
+    return (channel,)
 
 
 def _synchronize(sequence: "PulseSequence", channels: Iterable[ChannelId]) -> None:
@@ -80,13 +90,21 @@ class PulseSequence(UserList[_Element]):
     @property
     def channels(self) -> set[ChannelId]:
         """Channels involved in the sequence."""
-        return {ch for (ch, _) in self if ch != ALIGN} | {
-            ch for (_, p) in self if isinstance(p, Align) for ch in p.channels
-        }
+        return (
+            {ch for (ch, _) in self if ch != ALIGN}
+            | {ch for (_, p) in self if isinstance(p, Align) for ch in p.channels}
+            | {p.acquisition for (_, p) in self if isinstance(p, Conditional)}
+        )
 
     def channel(self, channel: ChannelId) -> Iterable[PulseLike]:
-        """Isolate pulses on a given channel."""
-        return (pulse for (ch, pulse) in self if ch == channel)
+        """Isolate pulses on a given channel.
+
+        This includes the :class:`Conditional` elements whose acquisition channel is
+        ``channel``.
+        """
+        return (
+            pulse for (ch, pulse) in self if channel in _occupied_channels(ch, pulse)
+        )
 
     def channel_duration(self, channel: ChannelId) -> float:
         """Duration of the given channel."""
@@ -206,10 +224,15 @@ class PulseSequence(UserList[_Element]):
         .. note::
 
             This selects only the :class:`Acquisition` events, and not all the
-            instructions directed to an acquistion channel
+            instructions directed to an acquistion channel. The readouts of
+            :class:`Conditional` elements are included, on their acquisition channel.
         """
         # pulse filter needed to exclude delays
-        return [(ch, p) for ch, p in self if isinstance(p, (Acquisition, Readout))]
+        return [
+            (p.acquisition, p.readout) if isinstance(p, Conditional) else (ch, p)
+            for ch, p in self
+            if isinstance(p, (Acquisition, Readout, Conditional))
+        ]
 
     @property
     def split_readouts(self) -> "PulseSequence":
@@ -253,7 +276,8 @@ class PulseSequence(UserList[_Element]):
         """Separate sequence into channels dictionary."""
         seqs = defaultdict(list)
         for ch, pulse in self:
-            seqs[ch].append(pulse)
+            for occupied in _occupied_channels(ch, pulse):
+                seqs[occupied].append(pulse)
 
         return seqs
 
@@ -269,6 +293,9 @@ class PulseSequence(UserList[_Element]):
         ``0.0``.
         The method is compatible with the presence of further :class:`VirtualZ` in the
         original sequence.
+
+        Pulses within a :class:`Conditional` keep their relative phases, since a frame
+        transformation can not be conditional.
 
         The basic formula just relies on the composition of Pauli matrices'
         exponential. Cf. :cite:t:`Manenti:2023zzn`, Sec. 14.6.4 (or any other similar
@@ -304,29 +331,30 @@ class PulseSequence(UserList[_Element]):
         seq = PulseSequence()
         phases = defaultdict(float)
 
+        def add_phase(ev: PulseLike, phase: float) -> PulseLike:
+            return (
+                ev.model_copy(update={"relative_phase": ev.relative_phase + phase})
+                if isinstance(ev, Pulse)
+                else ev
+            )
+
         for ch, ev in self:
             if isinstance(ev, VirtualZ):
                 phases[ch] += ev.phase
-            elif isinstance(ev, Pulse):
-                seq.append(
-                    (
-                        ch,
-                        ev.model_copy(
-                            update={"relative_phase": ev.relative_phase + phases[ch]}
-                        ),
-                    )
-                )
+            elif isinstance(ev, Conditional):
+                pulses = tuple(add_phase(p, phases[ch]) for p in ev.pulses)
+                seq.append((ch, ev.model_copy(update={"pulses": pulses})))
             else:
-                seq.append((ch, ev))
+                seq.append((ch, add_phase(ev, phases[ch])))
 
         return seq
 
     def collect_vzs(self) -> "PulseSequence":
         """Collect subsequent :class:`VirtualZ` rotations.
 
-        For each channel, it divides :class:`VirtualZ` in groups delimited by pulses.
-        Each group is collected and transformed in a single :class:`VirtualZ`, just summing
-        the angles.
+        For each channel, it divides :class:`VirtualZ` in groups delimited by pulses and
+        :class:`Conditional` elements. Each group is collected and transformed in a
+        single :class:`VirtualZ`, just summing the angles.
         """
         seq = PulseSequence()
         phases = defaultdict(float)
@@ -341,7 +369,7 @@ class PulseSequence(UserList[_Element]):
                 phases[ch] += ev.phase
                 continue
 
-            if isinstance(ev, Pulse):
+            if isinstance(ev, (Pulse, Conditional)):
                 collect(ch)
 
             seq.append((ch, ev))

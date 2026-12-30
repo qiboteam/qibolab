@@ -13,7 +13,7 @@ from qibolab._core.components import AcquisitionChannel, Config, DcChannel, IqCh
 from qibolab._core.execution_parameters import AveragingMode, ExecutionParameters
 from qibolab._core.identifier import ChannelId, Result
 from qibolab._core.instruments.abstract import Controller
-from qibolab._core.pulses import PulseId
+from qibolab._core.pulses import Conditional, PulseId
 from qibolab._core.sequence import InputOps, PulseSequence
 from qibolab._core.sweeper import ParallelSweepers
 
@@ -118,6 +118,10 @@ class KeysightQCS(Controller):
         options: ExecutionParameters,
         sweepers: list[ParallelSweepers],
     ) -> dict[int, Result]:
+        if any(isinstance(p, Conditional) for seq in sequences for _, p in seq):
+            raise NotImplementedError(
+                "Conditional playback is not supported by Keysight QCS."
+            )
         # Set shot-to-shot delay
         if options.relaxation_time is not None:
             self.backend._init_time = int(options.relaxation_time)

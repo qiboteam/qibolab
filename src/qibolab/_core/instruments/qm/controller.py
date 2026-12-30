@@ -23,7 +23,7 @@ from qibolab._core.components import (
 from qibolab._core.execution_parameters import ExecutionParameters
 from qibolab._core.identifier import ChannelId
 from qibolab._core.instruments.abstract import Controller
-from qibolab._core.pulses import Align, Delay, Pulse, Readout
+from qibolab._core.pulses import Align, Conditional, Delay, Pulse, Readout
 from qibolab._core.pulses.envelope import Rectangular
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.serialize import Model
@@ -624,6 +624,10 @@ class QmController(Controller):
         options: ExecutionParameters,
         sweepers: list[ParallelSweepers],
     ):
+        if any(isinstance(p, Conditional) for seq in sequences for _, p in seq):
+            raise NotImplementedError(
+                "Conditional playback is not supported by Quantum Machines."
+            )
         results = {}
         for batched_sequences in _batch(sequences):
             if len(batched_sequences) == 0:

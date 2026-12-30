@@ -68,6 +68,7 @@ Contents
     tutorials/pulses
     tutorials/circuits
     tutorials/calibration
+    tutorials/conditional_reset
     tutorials/instrument
     tutorials/emulator
     tutorials/storage

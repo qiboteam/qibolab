@@ -22,7 +22,7 @@ from qibolab._core.execution_parameters import (
 )
 from qibolab._core.identifier import ChannelId, Result
 from qibolab._core.instruments.abstract import Controller
-from qibolab._core.pulses import Pulse
+from qibolab._core.pulses import Conditional, Pulse
 from qibolab._core.pulses.pulse import PulseId
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import ParallelSweepers, Parameter
@@ -58,6 +58,10 @@ class RFSoC(Controller):
         sweepers: list[ParallelSweepers],
     ) -> dict[PulseId, Result]:
         """Play a pulse sequence and retrieve feedback."""
+        if any(isinstance(p, Conditional) for seq in sequences for _, p in seq):
+            raise NotImplementedError(
+                "Conditional playback is not supported by QICK-Qibosoq."
+            )
         results = {}
 
         for seq in sequences:
