@@ -180,7 +180,7 @@ class Param(Model):
             if np.any((0 != waits) & (waits < MIN_WAIT)):
                 operation = "delays" if shift == 0 else "pulses"
                 raise ValueError(
-                    f"Swept waits between 0 and {MIN_WAIT + shift} ns cannot be realized for {operation}."
+                    f"Swept durations must be exactly {shift} ns or at least {MIN_WAIT + shift} ns for {operation}."
                 )
         return cls(
             reg=Register(number=0),
