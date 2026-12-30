@@ -299,6 +299,43 @@ def _check_no_acquisition_duration_sweep(
         raise NotImplementedError("Acquisition and readout durations can not be swept.")
 
 
+def _check_no_readout_during_acquisition(
+    sequence: PulseSequence, sweepers: list[ParallelSweepers]
+) -> None:
+    """Reject measurements starting during the previous acquisition on the same channel.
+
+    An acquisition lasts up to one time of flight after its readout, and the phase reset
+    of a following readout would rotate the signal still being acquired.
+
+    Swept delays always count at their shortest value, even if swept together.
+    """
+    swept = swept_pulses(sweepers, {Parameter.duration})
+    for ch, pulses in sequence.by_channel.items():
+        remaining = 0
+        for p in pulses:
+            if isinstance(p, (Readout, Acquisition)):
+                if remaining > 0:
+                    raise ValueError(
+                        f"On {ch}, a new {p.kind} starts {remaining:g} ns before the end of "
+                        "the previous acquisition. Add a delay in between."
+                    )
+                remaining = (
+                    p.time_of_flight + p.acquisition.duration - p.duration
+                    if isinstance(p, Readout)
+                    else 0
+                )
+            elif p.id in swept:
+                remaining -= min(np.arange(*swept[p.id].irange))
+            elif not isinstance(p, Align):
+                remaining -= p.duration
+
+
+def max_time_of_flight(sequence: PulseSequence) -> float:
+    return max(
+        (p.time_of_flight for _, p in sequence if isinstance(p, Readout)), default=0
+    )
+
+
 def compile(
     sequence: PulseSequence,
     sweepers: list[ParallelSweepers],
@@ -319,9 +356,11 @@ def compile(
     their acquisitions.
     """
     _check_no_acquisition_duration_sweep(sequence, sweepers)
+    _check_no_readout_during_acquisition(sequence, sweepers)
     _check_no_offset_sweep_on_awg_offset_pulse_channel(sequence, sweepers)
     _check_no_pulses_on_twpas(sequence, twpas)
-    duration = sequence.duration
+    # include the acquisitions, lasting up to one time of flight after their readouts
+    duration = sequence.duration + max_time_of_flight(sequence)
     sweeper_channels = {ch: [] for ch in swept_channels(sweepers)}
     return {
         ch: Q1Sequence.from_pulses(

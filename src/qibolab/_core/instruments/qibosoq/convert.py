@@ -268,6 +268,10 @@ def _(
             adc=int(ch.path),
         )
     if isinstance(pulse, Readout):
+        if pulse.acquisition.duration < pulse.probe.duration:
+            raise NotImplementedError(
+                "Acquisitions can not be shorter than their probe."
+            )
         assert isinstance(ch, AcquisitionChannel)
         probe_id = ch.probe
         assert probe_id is not None

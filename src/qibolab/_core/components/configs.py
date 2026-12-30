@@ -127,7 +127,10 @@ class AcquisitionConfig(Config):
     kind: Literal["acquisition"] = "acquisition"
 
     delay: float
-    """Delay between readout pulse start and acquisition start."""
+    """Delay between readout pulse start and acquisition start.
+
+    It postpones the acquisition, without taking time in the sequence.
+    """
     smearing: float
     """FIXME:"""
 

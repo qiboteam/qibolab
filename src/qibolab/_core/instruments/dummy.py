@@ -10,7 +10,7 @@ from qibolab._core.execution_parameters import (
     ExecutionParameters,
 )
 from qibolab._core.identifier import ChannelId
-from qibolab._core.pulses import Acquisition
+from qibolab._core.pulses import Acquisition, Readout
 from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import ParallelSweepers
 
@@ -98,8 +98,9 @@ class DummyInstrument(Controller):
         options: ExecutionParameters,
         sweepers: list[ParallelSweepers],
     ):
-        def values(acq: Acquisition):
-            samples = int(acq.duration * self.sampling_rate)
+        def values(acq: Acquisition | Readout):
+            window = acq.acquisition if isinstance(acq, Readout) else acq
+            samples = int(window.duration * self.sampling_rate)
             return np.array(
                 self.values(options, options.results_shape(sweepers, samples))
             )

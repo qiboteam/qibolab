@@ -158,12 +158,6 @@ class Readout(_PulseLike):
 
     acquisition: Acquisition
     probe: Pulse
-    time_of_flight: float = Field(default=0.0, exclude=True)
-    """Delay in ns between probe start and acquisition start.
-
-    Set by drivers at execution time so that :attr:`duration` accounts for it during
-    alignment. It is excluded from serialization so do not set in platform definitions.
-    """
 
     @classmethod
     def from_probe(cls, probe: Pulse):
@@ -175,8 +169,8 @@ class Readout(_PulseLike):
 
     @property
     def duration(self) -> float:
-        """Duration in ns."""
-        return self.acquisition.duration + self.time_of_flight
+        """Duration in ns, including both the probe and the acquisition."""
+        return max(self.probe.duration, self.acquisition.duration)
 
     @property
     def id(self) -> PulseId:
