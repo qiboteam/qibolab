@@ -1,6 +1,7 @@
 import pytest
 
 from qibolab._core.instruments.qblox.sequence.sweepers import Param, ParamRole
+from qibolab._core.pulses import Pulse, Rectangular
 from qibolab._core.sweeper import Parameter
 
 
@@ -39,3 +40,12 @@ def test_param_from_range_wait(irange):
 def test_param_from_range_short_wait(irange):
     with pytest.raises(ValueError, match="cannot be realized"):
         Param.from_range(irange, Parameter.duration, ParamRole.DURATION, None, None)
+
+
+def test_param_from_range_short_pulse_duration():
+    pulse = Pulse(duration=40, amplitude=0.1, envelope=Rectangular())
+    with pytest.raises(ValueError, match="between 4 and 8 ns") as exc:
+        Param.from_range(
+            (6, 100, 1), Parameter.duration, ParamRole.DURATION, pulse, None
+        )
+    assert "Offending durations (ns): 6, 7." in str(exc.value)
